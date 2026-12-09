@@ -39,7 +39,7 @@ STAGE_LABELS: dict[ConversionStage, str] = {
     ConversionStage.EXTRACTING: "Extracting archive",
     ConversionStage.PREPROCESSING: "Preprocessing pages",
     ConversionStage.DETECTING: "Detecting panels",
-    ConversionStage.PACKAGING: "Packaging KPF",
+    ConversionStage.PACKAGING: "Packaging output",
     ConversionStage.COMPILING: "Compiling KFX",
     ConversionStage.RENDERING: "Rendering previews",
 }
