@@ -61,6 +61,18 @@ from tessera.platform import PlatformDiscovery
             "   ",
             "   ",
         ),
+        (
+            "Batman #001 (2016) (Digital) (Zone-Empire)",
+            "Batman #001 (2016)",
+        ),
+        (
+            "Saga TPB Vol. 01 (2012) [c2c]",
+            "Saga TPB Vol. 01 (2012)",
+        ),
+        (
+            "Invincible (TPB) (2004) [Digital]",
+            "Invincible (TPB) (2004)",
+        ),
     ],
 )
 def test_beautify_name(raw_stem: str, expected: str) -> None:
