@@ -15,7 +15,7 @@ from tessera.cv.boxes import (
     union_rect,
     unpad_rect,
 )
-from tessera.models import PanelBox, PanelMergeConfig
+from tessera.models import PanelBox, PanelMergeConfig, ReadingDirection
 
 _SPREAD_STRADDLE_RATIO: float = 0.25
 _PADDING_INSET_BUFFER: float = 0.015
@@ -49,6 +49,7 @@ class PanelMerger:
         page_height: int,
         is_spread: bool = False,
         padding: float = 0.0,
+        direction: ReadingDirection = ReadingDirection.RTL,
     ) -> list[PanelBox]:
         """Merge eligible mini-panel groups while preserving reading order and bounds."""
         if not panels:
@@ -72,7 +73,12 @@ class PanelMerger:
             inset_max_px = GUTTER_INSET_MAX_PX
 
         merges: list[tuple[int, int, PanelBox]] = []
-        for half_panels, eff_w in self._partition_halves(items, page_width, is_spread=is_spread):
+        for half_panels, eff_w in self._partition_halves(
+            items,
+            page_width,
+            is_spread=is_spread,
+            direction=direction,
+        ):
             bands = split_by_gutter(
                 half_panels,
                 CutAxis.HORIZONTAL,
@@ -154,6 +160,7 @@ class PanelMerger:
         page_width: int,
         *,
         is_spread: bool,
+        direction: ReadingDirection = ReadingDirection.RTL,
     ) -> list[tuple[list[PanelBox], float]]:
         """Return candidate (panels, effective_width) groups per page or unsplit spread half."""
         if not is_spread:
@@ -174,7 +181,12 @@ class PanelMerger:
             else:
                 left_half.append(box)
 
-        return [(half, eff_w) for half in (right_half, left_half) if len(half) >= 2]
+        ordered_halves = (
+            (right_half, left_half)
+            if direction == ReadingDirection.RTL
+            else (left_half, right_half)
+        )
+        return [(half, eff_w) for half in ordered_halves if len(half) >= 2]
 
     def _try_merge_group(
         self,
