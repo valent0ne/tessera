@@ -28,6 +28,7 @@ from tessera.models import (
     DetectorKind,
     DevicePreference,
     PanelBox,
+    ReadingDirection,
 )
 
 logger = logging.getLogger(__name__)
@@ -307,7 +308,8 @@ class BackendRegistry:
         page_width: int = 0,
         is_spread: bool = False,
     ) -> list[PanelBox]:
-        if result.ordered:
+        # Neural backends like Magi emit RTL-trained reading order; always re-sort for LTR.
+        if result.ordered and sorter.direction == ReadingDirection.RTL:
             return [
                 panel.model_copy(update={"ordinal": idx}) if panel.ordinal <= 0 else panel
                 for idx, panel in enumerate(result.panels, start=1)

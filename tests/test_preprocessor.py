@@ -15,6 +15,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from tessera.models import (
+    ColorMode,
     ConversionConfig,
     DeviceProfile,
     PageAsset,
@@ -36,6 +37,7 @@ def _make_config(
     profile: DeviceProfile | None = None,
     direction: ReadingDirection = ReadingDirection.RTL,
     spread_mode: SpreadMode = SpreadMode.SPLIT,
+    color_mode: ColorMode = ColorMode.GRAYSCALE,
     no_kcc: bool = False,
     kcc_path: Path | None = None,
 ) -> ConversionConfig:
@@ -43,6 +45,7 @@ def _make_config(
         input_path=tmp_path / "input.cbz",
         output_path=tmp_path / "output.kfx",
         profile=profile or DeviceProfile.from_name("KPW5"),
+        color_mode=color_mode,
         direction=direction,
         spread_mode=spread_mode,
         no_kcc=no_kcc,

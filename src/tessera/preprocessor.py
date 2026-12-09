@@ -1,7 +1,9 @@
-"""E-Ink image preprocessing via Kindle Comic Converter (KCC) or Pillow fallback."""
+"""E-Ink and color-preserving image preprocessing via KCC or Pillow backends."""
 
 from __future__ import annotations
 
+import io
+import math
 import os
 import shutil
 import stat
@@ -10,12 +12,17 @@ import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Protocol
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
 
 from tessera.extractor import ArchiveExtractor, natural_sort_key, sanitize_stem
 from tessera.models import (
+    CBZ_PANELS_MIN_WORK_WIDTH,
+    ColorMode,
     ConversionConfig,
+    ImageFormat,
+    OutputFormat,
     PageAsset,
     ReadingDirection,
     SpreadMode,
@@ -45,9 +52,26 @@ _KCC_MAX_CONCURRENT_CAP: int = 2
 _KCC_CONCURRENT_MEMORY_THRESHOLD_GIB: float = 8.0
 _KCC_CONCURRENT_MIN_CPUS: int = 4
 
+_IMAGE_FORMAT_EXTENSIONS: dict[ImageFormat, str] = {
+    ImageFormat.JPEG: ".jpg",
+    ImageFormat.WEBP: ".webp",
+    ImageFormat.PNG: ".png",
+}
+
 
 class ImagePreprocessingError(RuntimeError):
     """Raised when image preprocessing fails or a required external tool is unavailable."""
+
+
+class ImagePreprocessorBackend(Protocol):
+    """Common interface for image preprocessing backends."""
+
+    def process(
+        self,
+        pages: list[PageAsset],
+        work_dir: Path,
+        config: ConversionConfig,
+    ) -> list[PageAsset]: ...
 
 
 def _reset_dir(path: Path) -> Path:
@@ -93,6 +117,83 @@ def _flatten_image(img: Image.Image, mode: str) -> Image.Image:
     return transposed.copy()
 
 
+def _normalize_to_srgb(img: Image.Image) -> Image.Image:
+    """Apply EXIF orientation, convert embedded ICC profiles to sRGB, and flatten alpha to RGB."""
+    transposed = ImageOps.exif_transpose(img)
+    icc_bytes = transposed.info.get("icc_profile")
+    has_alpha = transposed.mode in ("RGBA", "LA") or (
+        transposed.mode == "P" and "transparency" in transposed.info
+    )
+
+    if has_alpha:
+        rgba = transposed.convert("RGBA")
+        white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        rgb = Image.alpha_composite(white_bg, rgba).convert("RGB")
+    elif transposed.mode in ("RGB", "L"):
+        rgb = transposed if transposed.mode == "RGB" else transposed.convert("RGB")
+    else:
+        rgb = transposed.convert("RGB")
+
+    if icc_bytes:
+        try:
+            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))
+            dst_profile = ImageCms.createProfile("sRGB")
+            converted = ImageCms.profileToProfile(
+                rgb,
+                src_profile,
+                dst_profile,
+                outputMode="RGB",
+            )
+            if converted is not None:
+                return converted
+        except (ImageCms.PyCMSError, OSError, ValueError):
+            pass
+
+    return rgb.copy() if rgb is transposed else rgb
+
+
+def _handle_spread(
+    img: Image.Image,
+    is_spread: bool,
+    config: ConversionConfig,
+) -> tuple[list[Image.Image], bool]:
+    """Split, rotate, or keep a double-page landscape spread according to reading direction."""
+    if not is_spread:
+        return [img], False
+
+    if config.spread_mode == SpreadMode.SPLIT:
+        mid = img.width // 2
+        left_half = img.crop((0, 0, mid, img.height))
+        right_half = img.crop((mid, 0, img.width, img.height))
+        if config.direction == ReadingDirection.RTL:
+            return [right_half, left_half], False
+        return [left_half, right_half], False
+
+    if config.spread_mode == SpreadMode.ROTATE:
+        return [img.transpose(Image.Transpose.ROTATE_90)], False
+
+    return [img], True
+
+
+def save_encoded_image(
+    img: Image.Image,
+    out_path: Path,
+    image_format: ImageFormat,
+    *,
+    quality: int = 85,
+) -> None:
+    """Save an image using an explicit ImageFormat enum without suffix heuristics."""
+    if image_format == ImageFormat.JPEG:
+        to_save = img.convert("RGB") if img.mode not in ("RGB", "L") else img
+        to_save.save(out_path, format="JPEG", quality=quality, optimize=True)
+        return
+    if image_format == ImageFormat.WEBP:
+        to_save = img.convert("RGB") if img.mode not in ("RGB", "L") else img
+        to_save.save(out_path, format="WEBP", quality=quality, method=4)
+        return
+    img.save(out_path, format="PNG", optimize=True)
+
+
 def _is_valid_archive_image(raw_name: str) -> bool:
     try:
         parts = ArchiveExtractor.validate_member_parts(raw_name)
@@ -101,7 +202,7 @@ def _is_valid_archive_image(raw_name: str) -> bool:
     return not ArchiveExtractor.is_ignored_parts(parts)
 
 
-class KccBackend:
+class EinkKccBackend:
     """Preprocesses verified page images by staging them cleanly for ``kcc-c2e``."""
 
     def __init__(
@@ -298,7 +399,7 @@ class KccBackend:
         return extracted
 
 
-class PillowFallbackBackend:
+class EinkPillowBackend:
     """Pure-Pillow E-Ink preprocessing fallback when KCC is disabled via ``--no-kcc``."""
 
     _AUTOCROP_MARGIN = 5
@@ -432,21 +533,7 @@ class PillowFallbackBackend:
     def _handle_spread(
         img: Image.Image, is_spread: bool, config: ConversionConfig
     ) -> tuple[list[Image.Image], bool]:
-        if not is_spread:
-            return [img], False
-
-        if config.spread_mode == SpreadMode.SPLIT:
-            mid = img.width // 2
-            left_half = img.crop((0, 0, mid, img.height))
-            right_half = img.crop((mid, 0, img.width, img.height))
-            if config.direction == ReadingDirection.RTL:
-                return [right_half, left_half], False
-            return [left_half, right_half], False
-
-        if config.spread_mode == SpreadMode.ROTATE:
-            return [img.transpose(Image.Transpose.ROTATE_90)], False
-
-        return [img], True
+        return _handle_spread(img, is_spread, config)
 
     def _render_eink_page(
         self,
@@ -478,8 +565,145 @@ class PillowFallbackBackend:
         return quantized.convert("L")
 
 
+class ColorPillowBackend:
+    """Color-preserving sRGB preprocessing backend for tablets, phones, Colorsoft, and EPUB."""
+
+    @staticmethod
+    def _working_target_size(config: ConversionConfig) -> tuple[int, int]:
+        """Compute resize bounds; keep high resolution for cbz-panels so crops stay sharp."""
+        target_w, target_h = config.profile.width, config.profile.height
+        if (
+            config.output_format == OutputFormat.CBZ_PANELS
+            and target_w < CBZ_PANELS_MIN_WORK_WIDTH
+        ):
+            scale_up = CBZ_PANELS_MIN_WORK_WIDTH / float(target_w)
+            return CBZ_PANELS_MIN_WORK_WIDTH, max(target_h, round(target_h * scale_up))
+        return target_w, target_h
+
+    @staticmethod
+    def _fit_color_page(
+        img: Image.Image,
+        work_size: tuple[int, int],
+        *,
+        keep_spread: bool = False,
+        max_megapixels: float | None = None,
+    ) -> Image.Image:
+        """Aspect-preserving downscale within work_size and optional megapixel ceiling."""
+        work_w, work_h = work_size
+        box_w = work_w * 2 if keep_spread else work_w
+        box_h = work_h
+        scale = min(box_w / img.width, box_h / img.height, 1.0)
+        new_w = max(1, round(img.width * scale))
+        new_h = max(1, round(img.height * scale))
+
+        if max_megapixels is not None:
+            max_pixels = int(max_megapixels * 1_000_000)
+            if new_w * new_h > max_pixels and max_pixels > 0:
+                mp_scale = math.sqrt(max_pixels / float(new_w * new_h))
+                new_w = max(1, math.floor(new_w * mp_scale))
+                new_h = max(1, math.floor(new_h * mp_scale))
+
+        if (new_w, new_h) == img.size:
+            return img.copy()
+        return img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+    def _process_single_page(
+        self,
+        page_idx: int,
+        page: PageAsset,
+        processed_dir: Path,
+        work_size: tuple[int, int],
+        config: ConversionConfig,
+    ) -> list[tuple[Path, int, int, bool, Path]]:
+        if not page.source_path.is_file():
+            raise ImagePreprocessingError(
+                f"Source page does not exist: {page.source_path}"
+            )
+        ext = _IMAGE_FORMAT_EXTENSIONS[config.image_format]
+        rendered: list[tuple[Path, int, int, bool, Path]] = []
+        with Image.open(page.source_path) as raw:
+            srgb = _normalize_to_srgb(raw)
+            is_spread = page.is_spread or (srgb.width > srgb.height)
+            variants, keep_spread = _handle_spread(srgb, is_spread, config)
+            for var_idx, variant in enumerate(variants):
+                final_img = self._fit_color_page(
+                    variant,
+                    work_size,
+                    keep_spread=keep_spread,
+                    max_megapixels=config.max_megapixels,
+                )
+                tmp_path = processed_dir / f"__tmp_{page_idx:06d}_{var_idx}{ext}"
+                save_encoded_image(
+                    final_img,
+                    tmp_path,
+                    config.image_format,
+                    quality=config.image_quality,
+                )
+                width, height = final_img.size
+                final_img.close()
+                rendered.append((tmp_path, width, height, keep_spread, page.source_path))
+        return rendered
+
+    def process(
+        self,
+        pages: list[PageAsset],
+        work_dir: Path,
+        config: ConversionConfig,
+    ) -> list[PageAsset]:
+        """Normalize to sRGB, handle spreads, preserve aspect ratio, and encode."""
+        processed_dir = _reset_dir(work_dir / "processed")
+        if not pages:
+            return []
+        work_size = self._working_target_size(config)
+        ext = _IMAGE_FORMAT_EXTENSIONS[config.image_format]
+        pad = max(4, len(str(len(pages) * 2)))
+
+        if config.workers > 1 and len(pages) > 1:
+            with ThreadPoolExecutor(max_workers=min(config.workers, len(pages))) as pool:
+                per_page_results = list(
+                    pool.map(
+                        lambda item: self._process_single_page(
+                            item[0], item[1], processed_dir, work_size, config
+                        ),
+                        enumerate(pages),
+                    )
+                )
+        else:
+            per_page_results = [
+                self._process_single_page(
+                    page_idx, page, processed_dir, work_size, config
+                )
+                for page_idx, page in enumerate(pages)
+            ]
+
+        output_pages: list[PageAsset] = []
+        out_idx = 0
+        for page_variants in per_page_results:
+            for tmp_path, width, height, keep_spread, source_path in page_variants:
+                out_path = processed_dir / f"{out_idx:0{pad}d}{ext}"
+                os.replace(tmp_path, out_path)
+                output_pages.append(
+                    PageAsset(
+                        index=out_idx,
+                        source_path=source_path,
+                        processed_path=out_path,
+                        width=width,
+                        height=height,
+                        is_cover=(out_idx == 0),
+                        is_spread=keep_spread,
+                    )
+                )
+                out_idx += 1
+        return output_pages
+
+
+# Backward-compatible aliases
+KccBackend = EinkKccBackend
+PillowFallbackBackend = EinkPillowBackend
+
+
 class ImagePreprocessor:
-    """Facade selecting KCC or Pillow preprocessing according to ConversionConfig."""
+    """Facade selecting E-Ink or color preprocessing according to ConversionConfig."""
 
     def __init__(
         self,
@@ -488,11 +712,12 @@ class ImagePreprocessor:
         kcc_max_concurrent: int | None = None,
     ) -> None:
         self.discovery = discovery or PlatformDiscovery()
-        self._kcc_backend = KccBackend(
+        self._kcc_backend = EinkKccBackend(
             discovery=self.discovery,
             max_concurrent=kcc_max_concurrent,
         )
-        self._pillow_backend = PillowFallbackBackend()
+        self._pillow_backend = EinkPillowBackend()
+        self._color_backend = ColorPillowBackend()
 
     def process(
         self,
@@ -500,25 +725,33 @@ class ImagePreprocessor:
         work_dir: Path,
         config: ConversionConfig,
     ) -> list[PageAsset]:
-        """Preprocess extracted pages and normalize cover to config.cover_size."""
+        """Preprocess extracted pages and optionally normalize cover to config.cover_size."""
         if not pages:
             return []
-        processed = (
-            self._pillow_backend.process(pages, work_dir, config)
-            if config.no_kcc
-            else self._kcc_backend.process(pages, work_dir, config)
-        )
-        if processed and processed[0].is_cover:
+        if config.color_mode == ColorMode.COLOR:
+            processed = self._color_backend.process(pages, work_dir, config)
+        elif config.no_kcc:
+            processed = self._pillow_backend.process(pages, work_dir, config)
+        else:
+            processed = self._kcc_backend.process(pages, work_dir, config)
+
+        if processed and processed[0].is_cover and config.effective_stretch_cover:
             cover_source = (
                 pages[0].source_path
                 if pages[0].source_path.is_file()
                 else processed[0].processed_path
             )
             if cover_source is not None:
+                cover_format = (
+                    config.image_format
+                    if config.color_mode == ColorMode.COLOR
+                    else None
+                )
                 self._normalize_cover(
                     processed[0],
                     source_path=cover_source,
                     cover_size=config.cover_size,
+                    image_format=cover_format,
                 )
         return processed
 
@@ -528,21 +761,30 @@ class ImagePreprocessor:
         *,
         source_path: Path,
         cover_size: tuple[int, int],
+        image_format: ImageFormat | None = None,
     ) -> None:
         """Stretch the cover image to exact cover_size edge-to-edge without borders."""
         if cover_page.processed_path is None:
             return
         target_w, target_h = cover_size
         with Image.open(source_path) as raw:
-            rgb = _flatten_image(raw, "RGB")
+            rgb = _normalize_to_srgb(raw)
 
         resized = rgb.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
         out_path = cover_page.processed_path
-        if out_path.suffix.lower() in {".jpg", ".jpeg"}:
-            resized.save(out_path, format="JPEG", quality=95)
+        if image_format is None:
+            suffix = out_path.suffix.lower()
+            if suffix in {".jpg", ".jpeg"}:
+                resolved_fmt = ImageFormat.JPEG
+            elif suffix == ".webp":
+                resolved_fmt = ImageFormat.WEBP
+            else:
+                resolved_fmt = ImageFormat.PNG
         else:
-            resized.save(out_path, format="PNG", optimize=True)
+            resolved_fmt = image_format
+
+        save_encoded_image(resized, out_path, resolved_fmt, quality=95)
         resized.close()
 
         cover_page.width, cover_page.height = _measure_image(out_path)
