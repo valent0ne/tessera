@@ -108,6 +108,7 @@ uv run tessera preview-panels -i "Batman #001.cbz" -p ipad --compare contour,onn
 ```bash
 uv run tessera models list
 uv run tessera models fetch manga109-yolo-s
+uv run tessera models fetch panel-yolo26n-1024
 uv run tessera models fetch magiv3
 ```
 
@@ -166,6 +167,7 @@ This project is licensed under the [GNU Affero General Public License v3.0 or la
 Optional neural weights and benchmark datasets are not bundled with `tessera` and remain subject to their respective upstream terms:
 
 - **`manga109-yolo-s` / `manga109-yolo-n` (`deepghs/manga109_yolo`):** Subject to Manga109-s academic/non-commercial dataset terms and the upstream model repository license.
+- **`panel-yolo26n-1024` (`mednasserallah/manga-panel-detector-yolo26n-onnx`):** Apache-2.0 ONNX export of `leoxs22/manga-panel-detector-yolo26n`, trained on Manga109-s.
 - **`magiv3` / `magiv2` (`ragavsachdeva/magiv3`, `ragavsachdeva/magiv2`):** Subject to non-commercial / personal / research / not-for-profit use only per the upstream model card.
 - **PopManga & CoMix Benchmark Datasets:** Subject to their upstream academic/non-commercial research terms.
 
