@@ -821,7 +821,7 @@ class KpfBuilder:
         gc_reachable: set[str],
     ) -> None:
         """Write SQLite KDF container, apply fingerprints, compute book.kcb, and package ZIP."""
-        with tempfile.TemporaryDirectory(prefix="m2k_kpf_") as tmp_dir_str:
+        with tempfile.TemporaryDirectory(prefix="tessera_kpf_") as tmp_dir_str:
             db_path = Path(tmp_dir_str) / "book.kdf"
             conn = sqlite3.connect(db_path)
             cur = conn.cursor()

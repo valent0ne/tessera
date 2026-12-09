@@ -68,7 +68,11 @@ class CbzExporter:
                 img_path = page.processed_path or page.source_path
                 ext = img_path.suffix.lower() or ".jpg"
                 zf.write(img_path, arcname=f"{idx:0{pad}d}{ext}")
-            comic_info = write_comic_info_xml(metadata, page_count=len(pages))
+            comic_info = write_comic_info_xml(
+                metadata,
+                page_count=len(pages),
+                pages=pages,
+            )
             zf.writestr(
                 "ComicInfo.xml",
                 comic_info,

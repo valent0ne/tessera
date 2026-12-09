@@ -6,7 +6,10 @@ import re
 from pathlib import Path
 
 _BRACKET_TAG_RE = re.compile(r"\[[^\]]*\]")
-_NON_YEAR_PAREN_TAG_RE = re.compile(r"\((?!(?:19|20)\d{2}\)|(?:TPB|HC|GN)\))[^)]*\)", re.IGNORECASE)
+_NON_YEAR_PAREN_TAG_RE = re.compile(
+    r"\((?!(?:19|20)\d{2}\)|(?:TPB|HC|GN|OGN)\))[^)]*\)",
+    re.IGNORECASE,
+)
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _TRAILING_SEPARATOR_RE = re.compile(r"\s+[-_:]+$")
 

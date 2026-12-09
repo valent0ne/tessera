@@ -675,7 +675,7 @@ class ConversionPipeline:
                         input_name=target_stem,
                         output_kfx=target_file,
                         registry=batch_registry,
-                        title=target_stem,
+                        title=None,
                         author=author,
                         series=series,
                         progress=reporter,
