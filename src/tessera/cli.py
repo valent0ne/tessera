@@ -392,11 +392,15 @@ def convert(
     ] = None,
     title: Annotated[
         str | None,
-        typer.Option("--title", help="Book title metadata override (defaults to archive/folder name)."),
+        typer.Option("--title", help="Book title metadata override (defaults to ComicInfo.xml or archive/folder name)."),
     ] = None,
     author: Annotated[
         str | None,
-        typer.Option("--author", help="Book author metadata."),
+        typer.Option("--author", help="Book author/writer metadata override."),
+    ] = None,
+    series: Annotated[
+        str | None,
+        typer.Option("--series", help="Series name metadata override."),
     ] = None,
     cover_size: Annotated[
         str,
@@ -612,7 +616,7 @@ def convert(
                     on_detector_resolved=_announce_detector,
                     progress=reporter,
                 )
-                outputs = pipeline.run_batch(config, author=author)
+                outputs = pipeline.run_batch(config, author=author, series=series)
         except Exception as exc:  # noqa: BLE001
             console.print(f"[red]Batch conversion failed:[/red] {rich_escape(str(exc))}")
             raise typer.Exit(code=1) from exc
@@ -639,7 +643,7 @@ def convert(
                 on_detector_resolved=_announce_detector,
                 progress=reporter,
             )
-            out_kfx = pipeline.run_single(config, title=title, author=author)
+            out_kfx = pipeline.run_single(config, title=title, author=author, series=series)
     except Exception as exc:  # noqa: BLE001
         console.print(f"[red]Conversion failed:[/red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc

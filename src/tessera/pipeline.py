@@ -24,7 +24,7 @@ from tessera.extractor import (
     ArchiveExtractor,
     natural_sort_key,
 )
-from tessera.metadata import BookMetadata
+from tessera.metadata import BookMetadata, resolve_book_metadata
 from tessera.models import (
     DEFAULT_COVER_SIZE,
     DEFAULT_PROFILE_NAME,
@@ -394,6 +394,7 @@ class ConversionPipeline:
         registry: BackendRegistry | None = None,
         title: str | None = None,
         author: str | None = None,
+        series: str | None = None,
         progress: ProgressReporter | None = None,
         book_id: str | None = None,
     ) -> Path:
@@ -401,7 +402,6 @@ class ConversionPipeline:
         target_output = output_file or output_kfx
         if target_output is None:
             raise ValueError("Either output_file or output_kfx must be provided")
-        book_title = (title or "").strip() or input_name
         reporter = progress or self._progress
         item_id = book_id or str(config.input_path)
         work_dir = Path(tempfile.mkdtemp(prefix="tessera_"))
@@ -411,9 +411,15 @@ class ConversionPipeline:
             reporter.on_book_stage(
                 ProgressEvent(item_id, input_name, ConversionStage.EXTRACTING)
             )
-            pages = self.extractor.extract(
-                config.input_path, work_dir, workers=config.workers
-            )
+            if hasattr(self.extractor, "extract_with_metadata"):
+                pages, comic_info_xml = self.extractor.extract_with_metadata(
+                    config.input_path, work_dir, workers=config.workers
+                )
+            else:
+                pages = self.extractor.extract(
+                    config.input_path, work_dir, workers=config.workers
+                )
+                comic_info_xml = None
             reporter.on_book_stage(
                 ProgressEvent(
                     item_id,
@@ -445,12 +451,14 @@ class ConversionPipeline:
             else:
                 annotated = processed
 
-            metadata = BookMetadata(
-                title=book_title,
-                author=author,
+            metadata = resolve_book_metadata(
+                input_name,
                 direction=config.direction,
+                comic_info_xml=comic_info_xml,
+                title_override=title,
+                author_override=author,
+                series_override=series,
                 page_count=len(annotated),
-                is_manga=(config.direction == ReadingDirection.RTL),
             )
             return exporter.export(
                 annotated,
@@ -472,6 +480,7 @@ class ConversionPipeline:
         *,
         title: str | None = None,
         author: str | None = None,
+        series: str | None = None,
         registry: BackendRegistry | None = None,
         progress: ProgressReporter | None = None,
     ) -> Path:
@@ -524,6 +533,7 @@ class ConversionPipeline:
                 registry=active_registry,
                 title=title,
                 author=author,
+                series=series,
                 progress=reporter,
                 book_id=book_id,
             )
@@ -538,6 +548,7 @@ class ConversionPipeline:
         config: ConversionConfig,
         *,
         author: str | None = None,
+        series: str | None = None,
         on_success: Callable[[Path, Path], None] | None = None,
         on_error: Callable[[Path, Exception], None] | None = None,
         on_skip: Callable[[Path, Path], None] | None = None,
@@ -666,6 +677,7 @@ class ConversionPipeline:
                         registry=batch_registry,
                         title=target_stem,
                         author=author,
+                        series=series,
                         progress=reporter,
                         book_id=book_id,
                     )
@@ -709,6 +721,7 @@ class ConversionPipeline:
         *,
         title: str | None = None,
         author: str | None = None,
+        series: str | None = None,
         on_success: Callable[[Path, Path], None] | None = None,
         on_error: Callable[[Path, Exception], None] | None = None,
         on_skip: Callable[[Path, Path], None] | None = None,
@@ -719,12 +732,19 @@ class ConversionPipeline:
             return self.run_batch(
                 config,
                 author=author,
+                series=series,
                 on_success=on_success,
                 on_error=on_error,
                 on_skip=on_skip,
                 progress=progress,
             )
-        out_kfx = self.run_single(config, title=title, author=author, progress=progress)
+        out_kfx = self.run_single(
+            config,
+            title=title,
+            author=author,
+            series=series,
+            progress=progress,
+        )
         if self.last_single_skipped:
             if on_skip is not None:
                 on_skip(config.input_path, out_kfx)

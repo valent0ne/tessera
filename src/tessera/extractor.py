@@ -67,15 +67,16 @@ class ArchiveExtractor:
 
     def __init__(self, discovery: PlatformDiscovery | None = None) -> None:
         self.discovery = discovery or PlatformDiscovery()
+        self.last_comic_info_xml: bytes | None = None
 
-    def extract(
+    def extract_with_metadata(
         self,
         input_path: Path,
         work_dir: Path,
         *,
         workers: int = 1,
-    ) -> list[PageAsset]:
-        """Extract/stage pages into ``work_dir / 'extracted'`` and verify each image."""
+    ) -> tuple[list[PageAsset], bytes | None]:
+        """Extract/stage pages and capture optional ComicInfo.xml bytes in one pass."""
         if not input_path.exists():
             raise FileNotFoundError(f"Input path does not exist: {input_path}")
 
@@ -86,42 +87,59 @@ class ArchiveExtractor:
         extracted_dir.mkdir(parents=True, exist_ok=True)
 
         if input_path.is_dir():
-            candidates = self._collect_from_directory(input_path)
-            return self._verify_and_stage(
+            candidates, comic_info = self._collect_from_directory_with_meta(input_path)
+            pages = self._verify_and_stage(
                 candidates,
                 extracted_dir,
                 input_path,
                 workers=workers,
                 move_sources=False,
             )
+            self.last_comic_info_xml = comic_info
+            return pages, comic_info
 
         suffix = input_path.suffix.lower()
         if suffix in _ZIP_ARCHIVE_EXTENSIONS:
             with tempfile.TemporaryDirectory(dir=work_dir, prefix="raw_") as tmp_dir:
                 with zipfile.ZipFile(input_path, "r") as zf:
-                    candidates = self._extract_archive(zf, Path(tmp_dir))
-                return self._verify_and_stage(
+                    candidates, comic_info = self._extract_archive_with_meta(zf, Path(tmp_dir))
+                pages = self._verify_and_stage(
                     candidates,
                     extracted_dir,
                     input_path,
                     workers=workers,
                     move_sources=True,
                 )
+            self.last_comic_info_xml = comic_info
+            return pages, comic_info
 
         if suffix in _RAR_ARCHIVE_EXTENSIONS:
             self._configure_rar_tool()
             with tempfile.TemporaryDirectory(dir=work_dir, prefix="raw_") as tmp_dir:
                 with rarfile.RarFile(input_path) as rf:
-                    candidates = self._extract_archive(rf, Path(tmp_dir))
-                return self._verify_and_stage(
+                    candidates, comic_info = self._extract_archive_with_meta(rf, Path(tmp_dir))
+                pages = self._verify_and_stage(
                     candidates,
                     extracted_dir,
                     input_path,
                     workers=workers,
                     move_sources=True,
                 )
+            self.last_comic_info_xml = comic_info
+            return pages, comic_info
 
         raise ValueError(f"Unsupported input format '{input_path.suffix}' for {input_path}")
+
+    def extract(
+        self,
+        input_path: Path,
+        work_dir: Path,
+        *,
+        workers: int = 1,
+    ) -> list[PageAsset]:
+        """Extract/stage pages into ``work_dir / 'extracted'`` and verify each image."""
+        pages, _ = self.extract_with_metadata(input_path, work_dir, workers=workers)
+        return pages
 
     def _configure_rar_tool(self) -> None:
         with _RAR_CONFIG_LOCK:
@@ -171,9 +189,12 @@ class ArchiveExtractor:
             return True
         return Path(filename).suffix.lower() not in IMAGE_EXTENSIONS
 
-    def _collect_from_directory(self, root_dir: Path) -> list[tuple[str, Path]]:
+    def _collect_from_directory_with_meta(
+        self, root_dir: Path
+    ) -> tuple[list[tuple[str, Path]], bytes | None]:
         root_resolved = root_dir.resolve()
         candidates: list[tuple[str, Path]] = []
+        comic_info: bytes | None = None
         for path in root_dir.rglob("*"):
             if path.is_symlink():
                 continue
@@ -182,16 +203,24 @@ class ArchiveExtractor:
                 continue
             rel = path.relative_to(root_dir)
             parts = list(rel.parts)
+            if comic_info is None and parts and parts[-1].lower() == "comicinfo.xml":
+                comic_info = resolved.read_bytes()
+                continue
             if self.is_ignored_parts(parts):
                 continue
             candidates.append((rel.as_posix(), path))
+        return candidates, comic_info
+
+    def _collect_from_directory(self, root_dir: Path) -> list[tuple[str, Path]]:
+        candidates, _ = self._collect_from_directory_with_meta(root_dir)
         return candidates
 
-    def _extract_archive(
+    def _extract_archive_with_meta(
         self, archive: _ArchiveReader, raw_dir: Path
-    ) -> list[tuple[str, Path]]:
+    ) -> tuple[list[tuple[str, Path]], bytes | None]:
         raw_root = raw_dir.resolve()
         candidates: list[tuple[str, Path]] = []
+        comic_info: bytes | None = None
 
         for info in archive.infolist():
             parts = self.validate_member_parts(info.filename)
@@ -202,6 +231,10 @@ class ArchiveExtractor:
                 continue
             ext_attr = getattr(info, "external_attr", 0)
             if isinstance(ext_attr, int) and stat.S_ISLNK(ext_attr >> 16):
+                continue
+            if comic_info is None and parts and parts[-1].lower() == "comicinfo.xml":
+                with archive.open(info) as src:
+                    comic_info = src.read()
                 continue
             if self.is_ignored_parts(parts):
                 continue
@@ -216,6 +249,12 @@ class ArchiveExtractor:
                 shutil.copyfileobj(src, dst)
             candidates.append(("/".join(parts), dest))
 
+        return candidates, comic_info
+
+    def _extract_archive(
+        self, archive: _ArchiveReader, raw_dir: Path
+    ) -> list[tuple[str, Path]]:
+        candidates, _ = self._extract_archive_with_meta(archive, raw_dir)
         return candidates
 
     @staticmethod
