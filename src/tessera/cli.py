@@ -420,21 +420,21 @@ def convert(
         bool,
         typer.Option(
             "--skip-existing",
-            help="Skip conversion if the output .kfx file already exists.",
+            help="Skip conversion if the target output file already exists.",
         ),
     ] = False,
     beautify: Annotated[
         bool,
         typer.Option(
             "--beautify",
-            help="Strip release tags from the output .kfx filename and KFX title metadata.",
+            help="Strip release tags from the output filename and embedded title metadata.",
         ),
     ] = False,
     beautify_source: Annotated[
         bool,
         typer.Option(
             "--beautify-source",
-            help="Rename source .cbz/.cbr file(s) in place and beautify output .kfx and metadata.",
+            help="Rename source .cbz/.cbr file(s) in place and beautify output filename and metadata.",
         ),
     ] = False,
     merge_panels: Annotated[
