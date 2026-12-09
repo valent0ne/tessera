@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
 
 from tessera.beautify import beautify_name
-from tessera.models import ReadingDirection
+from tessera.models import PageAsset, ReadingDirection
 
 _MANGA_NO = "No"
 _MANGA_YES = "Yes"
@@ -204,6 +205,7 @@ def write_comic_info_xml(
     metadata: BookMetadata,
     *,
     page_count: int | None = None,
+    pages: Sequence[PageAsset] | None = None,
 ) -> bytes:
     """Serialize BookMetadata to ComicRack-compatible ComicInfo.xml bytes."""
     root = ET.Element(
@@ -243,6 +245,19 @@ def write_comic_info_xml(
     else:
         manga_flag = _MANGA_NO
     _add("Manga", manga_flag)
+
+    if pages:
+        pages_el = ET.SubElement(root, "Pages")
+        for idx, page in enumerate(pages):
+            attrs: dict[str, str] = {"Image": str(idx)}
+            if page.is_cover or idx == 0:
+                attrs["Type"] = "FrontCover"
+            if page.is_spread:
+                attrs["DoublePage"] = "true"
+            if page.width > 0 and page.height > 0:
+                attrs["ImageWidth"] = str(page.width)
+                attrs["ImageHeight"] = str(page.height)
+            ET.SubElement(pages_el, "Page", attrs)
 
     ET.indent(root, space="  ")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
