@@ -103,7 +103,7 @@ class TestDoctorCli:
         ):
             assert expected in result.output
 
-    def test_doctor_exits_nonzero_when_required_tool_missing(
+    def test_doctor_reports_missing_format_optional_tools_without_failing(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         statuses = _all_tools_status()
@@ -115,10 +115,11 @@ class TestDoctorCli:
 
         result = runner.invoke(app, ["doctor"])
 
-        assert result.exit_code == 1
+        assert result.exit_code == 0, result.output
         assert "calibre-debug" in result.output
         assert "KFX Output" in result.output
         assert "Missing" in result.output
+        assert "Opt (KFX)" in result.output
 
     def test_doctor_exits_zero_when_only_optional_tools_missing(
         self, monkeypatch: pytest.MonkeyPatch

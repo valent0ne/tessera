@@ -18,11 +18,13 @@ from tessera.cv.boxes import DEFAULT_PADDING
 from tessera.cv.merger import PanelMerger
 from tessera.cv.preview import PanelPreviewRenderer
 from tessera.cv.sorter import PanelSorter
+from tessera.exporters import ExporterRegistry, get_exporter_extension
 from tessera.extractor import (
     SUPPORTED_ARCHIVE_EXTENSIONS,
     ArchiveExtractor,
     natural_sort_key,
 )
+from tessera.metadata import BookMetadata
 from tessera.models import (
     DEFAULT_COVER_SIZE,
     DEFAULT_PROFILE_NAME,
@@ -30,6 +32,7 @@ from tessera.models import (
     DetectorConfig,
     DetectorKind,
     DeviceProfile,
+    OutputFormat,
     PageAsset,
     PanelBox,
     PanelMergeConfig,
@@ -60,7 +63,7 @@ _AUTO_BATCH_WORKERS_MID_CAP: int = 2
 
 
 class ConversionPipeline:
-    """Orchestrates extraction, preprocessing, CV panel detection, KPF packaging, and KFX compilation."""
+    """Orchestrates extraction, preprocessing, CV panel detection, and pluggable output export."""
 
     def __init__(
         self,
@@ -68,6 +71,7 @@ class ConversionPipeline:
         extractor: ArchiveExtractor | None = None,
         preprocessor: ImagePreprocessor | None = None,
         builder: KpfBuilder | None = None,
+        exporters: ExporterRegistry | None = None,
         backend_registry: BackendRegistry | None = None,
         on_detector_resolved: Callable[[DetectorKind, list[DetectorKind]], None] | None = None,
         progress: ProgressReporter | None = None,
@@ -76,6 +80,7 @@ class ConversionPipeline:
         self.extractor = extractor or ArchiveExtractor(discovery=self.discovery)
         self.preprocessor = preprocessor or ImagePreprocessor(discovery=self.discovery)
         self.builder = builder or KpfBuilder()
+        self.exporters = exporters or ExporterRegistry(kpf_builder=self.builder)
         self._backend_registry = backend_registry
         self._on_detector_resolved = on_detector_resolved
         self._progress: ProgressReporter = (
@@ -204,6 +209,7 @@ class ConversionPipeline:
         detector_kind: DetectorKind,
         batch_workers_override: int | None = None,
         available_ram_gib: float | None = None,
+        uses_kcc: bool | None = None,
     ) -> tuple[int, int]:
         """Resolve safe outer book concurrency (tunable or auto-detected from RAM/KCC/GPU)."""
         if item_count <= 1:
@@ -211,7 +217,8 @@ class ConversionPipeline:
         if batch_workers_override is not None:
             bw = min(max(1, batch_workers_override), item_count)
             return bw, max(1, workers // bw)
-        if not no_kcc:
+        effective_kcc = uses_kcc if uses_kcc is not None else (not no_kcc)
+        if effective_kcc:
             avail = available_ram_gib if available_ram_gib is not None else cls._available_ram_gib()
             if (
                 avail is None or avail >= _AUTO_BATCH_WORKERS_ULTRA_MEM_GIB
@@ -235,29 +242,54 @@ class ConversionPipeline:
         output_path: Path | None,
         *,
         beautify: bool = False,
+        output_format: OutputFormat = OutputFormat.KFX,
+        profile_slug: str = "kindle-bw",
     ) -> Path:
-        """Resolve exact output .kfx path for a single archive or image folder."""
+        """Resolve exact output file path for a single archive or image folder."""
+        ext = get_exporter_extension(output_format)
         base_name = cls.resolve_input_name(input_path, beautify=beautify)
         if output_path is None:
-            return input_path.resolve().parent / f"{base_name}.kfx"
-        if output_path.suffix.lower() == ".kfx":
+            candidate = input_path.resolve().parent / f"{base_name}{ext}"
+            if input_path.is_file() and candidate.resolve() == input_path.resolve():
+                return input_path.resolve().parent / f"{base_name} [{profile_slug}]{ext}"
+            return candidate
+        if output_path.suffix.lower() == ext:
             if output_path.exists() and output_path.is_dir():
                 raise ValueError(
-                    f"Output .kfx path points to an existing directory: {output_path}"
+                    f"Output {ext} path points to an existing directory: {output_path}"
+                )
+            if input_path.is_file() and output_path.resolve() == input_path.resolve():
+                raise ValueError(
+                    f"Output path would overwrite input archive: {output_path}. "
+                    "Specify a different -o path."
                 )
             return output_path
         if output_path.exists() and not output_path.is_dir():
             raise ValueError(
                 f"Output path exists and is not a directory: {output_path}"
             )
-        return output_path / f"{base_name}.kfx"
+        candidate = output_path / f"{base_name}{ext}"
+        if input_path.is_file() and candidate.resolve() == input_path.resolve():
+            raise ValueError(
+                f"Output path would overwrite input archive: {candidate}. "
+                "Specify a different -o directory."
+            )
+        return candidate
 
     @staticmethod
-    def resolve_batch_output_dir(input_path: Path, output_path: Path | None) -> Path:
+    def resolve_batch_output_dir(
+        input_path: Path,
+        output_path: Path | None,
+        *,
+        output_format: OutputFormat = OutputFormat.KFX,
+        profile_slug: str = "kindle-bw",
+    ) -> Path:
         """Resolve output directory for batch archive conversion."""
         if output_path is None:
+            if output_format in (OutputFormat.CBZ, OutputFormat.CBZ_PANELS):
+                return input_path / f"tessera_{profile_slug}"
             return input_path
-        if output_path.suffix.lower() == ".kfx":
+        if output_path.suffix.lower() in {".kfx", ".cbz", ".epub"}:
             raise ValueError(
                 f"Batch output path must be a directory, got file path: {output_path}"
             )
@@ -357,19 +389,23 @@ class ConversionPipeline:
         config: ConversionConfig,
         *,
         input_name: str,
-        output_kfx: Path,
-        calibre_path: Path,
-        registry: BackendRegistry,
+        output_kfx: Path | None = None,
+        output_file: Path | None = None,
+        registry: BackendRegistry | None = None,
         title: str | None = None,
         author: str | None = None,
         progress: ProgressReporter | None = None,
         book_id: str | None = None,
     ) -> Path:
-        """Execute extraction, preprocessing, detection, KPF packaging, and KFX compilation."""
+        """Execute extraction, preprocessing, optional panel detection, and exporter packaging."""
+        target_output = output_file or output_kfx
+        if target_output is None:
+            raise ValueError("Either output_file or output_kfx must be provided")
         book_title = (title or "").strip() or input_name
         reporter = progress or self._progress
         item_id = book_id or str(config.input_path)
         work_dir = Path(tempfile.mkdtemp(prefix="tessera_"))
+        exporter = self.exporters.get(config.output_format)
 
         try:
             reporter.on_book_stage(
@@ -387,56 +423,45 @@ class ConversionPipeline:
                 )
             )
             processed = self.preprocessor.process(pages, work_dir, config)
-            annotated = self._detect_and_sort_pages(
-                processed,
-                registry=registry,
-                direction=config.direction,
-                workers=config.workers,
-                panel_merge=config.panel_merge,
-                padding=config.detector.padding,
-                on_page_progress=lambda done, total: reporter.on_book_stage(
-                    ProgressEvent(
-                        item_id,
-                        input_name,
-                        ConversionStage.DETECTING,
-                        completed=done,
-                        total=total,
-                    )
-                ),
-            )
-
-            reporter.on_book_stage(
-                ProgressEvent(
-                    item_id,
-                    input_name,
-                    ConversionStage.PACKAGING,
-                    total=len(annotated),
+            if exporter.requires_panel_detection:
+                active_reg = registry or self._resolve_registry(config.detector)
+                annotated = self._detect_and_sort_pages(
+                    processed,
+                    registry=active_reg,
+                    direction=config.direction,
+                    workers=config.workers,
+                    panel_merge=config.panel_merge,
+                    padding=config.detector.padding,
+                    on_page_progress=lambda done, total: reporter.on_book_stage(
+                        ProgressEvent(
+                            item_id,
+                            input_name,
+                            ConversionStage.DETECTING,
+                            completed=done,
+                            total=total,
+                        )
+                    ),
                 )
-            )
-            kpf_path = work_dir / f"{input_name}.kpf"
-            self.builder.build(
-                pages=annotated,
+            else:
+                annotated = processed
+
+            metadata = BookMetadata(
                 title=book_title,
-                config=config,
-                output_kpf=kpf_path,
                 author=author,
+                direction=config.direction,
+                page_count=len(annotated),
+                is_manga=(config.direction == ReadingDirection.RTL),
             )
-
-            reporter.on_book_stage(
-                ProgressEvent(item_id, input_name, ConversionStage.COMPILING)
+            return exporter.export(
+                annotated,
+                metadata,
+                config,
+                target_output,
+                work_dir,
+                progress=reporter,
+                book_id=item_id,
+                book_name=input_name,
             )
-            compiler = KfxCompiler(calibre_path)
-            staged_kfx = work_dir / f"{input_name}.kfx"
-            compiled = compiler.compile_and_verify(kpf_path, staged_kfx)
-
-            output_kfx.parent.mkdir(parents=True, exist_ok=True)
-            tmp_dest = output_kfx.with_name(f".{output_kfx.stem}.tmp_{os.getpid()}.kfx")
-            try:
-                shutil.copy2(compiled, tmp_dest)
-                os.replace(tmp_dest, output_kfx)
-            finally:
-                tmp_dest.unlink(missing_ok=True)
-            return output_kfx
         finally:
             if not config.keep_temp:
                 shutil.rmtree(work_dir, ignore_errors=True)
@@ -450,7 +475,7 @@ class ConversionPipeline:
         registry: BackendRegistry | None = None,
         progress: ProgressReporter | None = None,
     ) -> Path:
-        """Convert a single CBZ/CBR archive or image folder into a verified PDOC KFX."""
+        """Convert a single CBZ/CBR archive or image folder using the configured OutputExporter."""
         self.last_single_skipped = False
         if not config.input_path.exists():
             raise FileNotFoundError(f"Input path does not exist: {config.input_path}")
@@ -466,25 +491,26 @@ class ConversionPipeline:
         book_id = str(config.input_path)
         effective_beautify = config.effective_beautify
         input_name = self.resolve_input_name(config.input_path, beautify=effective_beautify)
-        output_kfx = self.resolve_single_output(
+        exporter = self.exporters.get(config.output_format)
+        output_file = self.resolve_single_output(
             config.input_path,
             config.output_path,
             beautify=effective_beautify,
+            output_format=config.output_format,
+            profile_slug=config.profile.slug,
         )
-        if config.skip_existing and output_kfx.is_file():
-            logger.info("Skipping existing output: %s", output_kfx)
+        if config.skip_existing and output_file.is_file():
+            logger.info("Skipping existing output: %s", output_file)
             self.last_single_skipped = True
-            reporter.on_book_skip(book_id, input_name, output_kfx)
-            return output_kfx
+            reporter.on_book_skip(book_id, input_name, output_file)
+            return output_file
 
-        calibre_path = self.discovery.find_calibre(override=config.calibre_path)
-        if calibre_path is None:
-            raise KfxCompilationError(
-                "calibre-debug not found. Install Calibre with the KFX Output plugin "
-                "or pass --calibre-path."
-            )
-
-        active_registry = self._resolve_registry(config.detector, registry)
+        exporter.check_dependencies(config, self.discovery)
+        active_registry = (
+            self._resolve_registry(config.detector, registry)
+            if exporter.requires_panel_detection
+            else None
+        )
         if config.beautify_source and config.input_path.is_file():
             renamed_input = beautify_source_file(config.input_path)
             config = config.model_copy(update={"input_path": renamed_input})
@@ -494,8 +520,7 @@ class ConversionPipeline:
             out_path = self._convert_single(
                 config,
                 input_name=input_name,
-                output_kfx=output_kfx,
-                calibre_path=calibre_path,
+                output_kfx=output_file,
                 registry=active_registry,
                 title=title,
                 author=author,
@@ -523,18 +548,30 @@ class ConversionPipeline:
         if not archives:
             raise ValueError(f"No .cbz or .cbr archives found in {config.input_path}")
 
-        out_dir = self.resolve_batch_output_dir(config.input_path, config.output_path)
+        exporter = self.exporters.get(config.output_format)
+        ext = exporter.file_extension
+        out_dir = self.resolve_batch_output_dir(
+            config.input_path,
+            config.output_path,
+            output_format=config.output_format,
+            profile_slug=config.profile.slug,
+        )
         effective_beautify = config.effective_beautify
         seen_names: dict[str, Path] = {}
         seen_source_names: dict[str, Path] = {}
         planned: list[tuple[Path, str, Path]] = []
         for archive_path in archives:
             target_stem = beautify_name(archive_path.stem) if effective_beautify else archive_path.stem
-            out_kfx = out_dir / f"{target_stem}.kfx"
-            key = out_kfx.name.lower()
+            out_file = out_dir / f"{target_stem}{ext}"
+            if out_file.resolve() == archive_path.resolve():
+                raise ValueError(
+                    f"Batch output path would overwrite source archive '{archive_path.name}'. "
+                    "Choose a different -o directory."
+                )
+            key = out_file.name.lower()
             if key in seen_names:
                 raise ValueError(
-                    f"Batch output filename collision for '{out_kfx.name}': "
+                    f"Batch output filename collision for '{out_file.name}': "
                     f"'{seen_names[key].name}' and '{archive_path.name}'"
                 )
             seen_names[key] = archive_path
@@ -547,7 +584,7 @@ class ConversionPipeline:
                         f"'{seen_source_names[src_key].name}' and '{archive_path.name}'"
                     )
                 seen_source_names[src_key] = archive_path
-            planned.append((archive_path, target_stem, out_kfx))
+            planned.append((archive_path, target_stem, out_file))
 
         reporter = progress or self._progress
         self.last_batch_errors = []
@@ -555,28 +592,26 @@ class ConversionPipeline:
         reporter.on_batch_start(len(planned), label="Converting")
         try:
             pending_planned: list[tuple[Path, str, Path]] = []
-            for archive_path, target_stem, out_kfx in planned:
-                if config.skip_existing and out_kfx.is_file():
-                    logger.info("Skipping existing output: %s", out_kfx)
-                    self.last_batch_skipped.append(out_kfx)
-                    reporter.on_book_skip(str(archive_path), target_stem, out_kfx)
+            for archive_path, target_stem, out_file in planned:
+                if config.skip_existing and out_file.is_file():
+                    logger.info("Skipping existing output: %s", out_file)
+                    self.last_batch_skipped.append(out_file)
+                    reporter.on_book_skip(str(archive_path), target_stem, out_file)
                     if on_skip is not None:
-                        on_skip(archive_path, out_kfx)
+                        on_skip(archive_path, out_file)
                 else:
-                    pending_planned.append((archive_path, target_stem, out_kfx))
+                    pending_planned.append((archive_path, target_stem, out_file))
 
             if not pending_planned:
                 return []
 
-            calibre_path = self.discovery.find_calibre(override=config.calibre_path)
-            if calibre_path is None:
-                raise KfxCompilationError(
-                    "calibre-debug not found. Install Calibre with the KFX Output plugin "
-                    "or pass --calibre-path."
-                )
-
+            exporter.check_dependencies(config, self.discovery)
             pre_load_ram_gib = self._available_ram_gib()
-            batch_registry = self._resolve_registry(config.detector)
+            batch_registry = (
+                self._resolve_registry(config.detector)
+                if exporter.requires_panel_detection
+                else None
+            )
 
             if config.beautify_source:
                 for archive_path, target_stem, _ in pending_planned:
@@ -587,8 +622,8 @@ class ConversionPipeline:
                                 f"Cannot beautify '{archive_path.name}': target '{target_src.name}' already exists."
                             )
                 pending_targets = [
-                    (beautify_source_file(archive_path), target_stem, out_kfx)
-                    for archive_path, target_stem, out_kfx in pending_planned
+                    (beautify_source_file(archive_path), target_stem, out_file)
+                    for archive_path, target_stem, out_file in pending_planned
                 ]
             else:
                 pending_targets = pending_planned
@@ -602,13 +637,14 @@ class ConversionPipeline:
                 detector_kind=config.detector.kind,
                 batch_workers_override=config.batch_workers,
                 available_ram_gib=pre_load_ram_gib,
+                uses_kcc=config.uses_kcc,
             )
 
             def _convert_one(
                 idx: int,
                 archive_path: Path,
                 target_stem: str,
-                target_kfx: Path,
+                target_file: Path,
                 cancel_event: threading.Event,
             ) -> _BatchOutcome:
                 if cancel_event.is_set():
@@ -618,24 +654,22 @@ class ConversionPipeline:
                 book_config = config.model_copy(
                     update={
                         "input_path": archive_path,
-                        "output_path": target_kfx,
-                        "calibre_path": calibre_path,
+                        "output_path": target_file,
                         "workers": per_book_workers,
                     }
                 )
                 try:
-                    out_kfx = self._convert_single(
+                    out_file = self._convert_single(
                         book_config,
                         input_name=target_stem,
-                        output_kfx=target_kfx,
-                        calibre_path=calibre_path,
+                        output_kfx=target_file,
                         registry=batch_registry,
                         title=target_stem,
                         author=author,
                         progress=reporter,
                         book_id=book_id,
                     )
-                    return idx, archive_path, target_stem, out_kfx, None
+                    return idx, archive_path, target_stem, out_file, None
                 except Exception as exc:  # noqa: BLE001 - isolate per-book failures in batch mode
                     self._log_batch_failure(reporter, "convert", archive_path, exc)
                     return idx, archive_path, target_stem, None, exc
@@ -644,19 +678,19 @@ class ConversionPipeline:
             indexed_errors: list[tuple[int, Path, Exception]] = []
 
             def _handle_outcome(outcome: _BatchOutcome) -> None:
-                idx, archive_path, target_stem, out_kfx, exc = outcome
+                idx, archive_path, target_stem, out_file, exc = outcome
                 book_id = str(archive_path)
-                if exc is not None or out_kfx is None:
+                if exc is not None or out_file is None:
                     err = exc if exc is not None else RuntimeError("Unknown conversion failure")
                     indexed_errors.append((idx, archive_path, err))
                     reporter.on_book_error(book_id, archive_path.name, err)
                     if on_error is not None:
                         on_error(archive_path, err)
                 else:
-                    indexed_succeeded.append((idx, out_kfx))
-                    reporter.on_book_complete(book_id, target_stem, out_kfx)
+                    indexed_succeeded.append((idx, out_file))
+                    reporter.on_book_complete(book_id, target_stem, out_file)
                     if on_success is not None:
-                        on_success(archive_path, out_kfx)
+                        on_success(archive_path, out_file)
 
             self._execute_batch_workers(
                 batch_workers, pending_targets, _convert_one, _handle_outcome
@@ -665,7 +699,7 @@ class ConversionPipeline:
             indexed_succeeded.sort(key=lambda item: item[0])
             indexed_errors.sort(key=lambda item: item[0])
             self.last_batch_errors = [(arch, err) for _, arch, err in indexed_errors]
-            return [out_kfx for _, out_kfx in indexed_succeeded]
+            return [out_file for _, out_file in indexed_succeeded]
         finally:
             reporter.on_batch_finish()
 

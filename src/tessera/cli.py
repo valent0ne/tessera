@@ -54,11 +54,11 @@ models_app = typer.Typer(
 app.add_typer(models_app, name="models")
 console = Console()
 
-_REQUIRED_TOOLS = frozenset({"kcc-c2e", "calibre-debug", "KFX Output"})
+_REQUIRED_TOOLS: frozenset[str] = frozenset()
 _TOOL_REQUIREMENTS: dict[str, str] = {
-    "kcc-c2e": "Required*",
-    "calibre-debug": "Required",
-    "KFX Output": "Required",
+    "kcc-c2e": "Opt (E-Ink)",
+    "calibre-debug": "Opt (KFX)",
+    "KFX Output": "Opt (KFX)",
     "unrar/unar/7z": "Opt (CBR)",
     "onnxruntime": "Optional",
     "torch": "Optional",
@@ -200,7 +200,7 @@ def _resolve_preview_only_dir(
     default_name = ConversionPipeline.resolve_input_name(input_path, beautify=beautify)
     if output is None:
         return input_path.resolve().parent / f"{default_name}_preview"
-    if output.suffix.lower() == ".kfx":
+    if output.suffix.lower() in {".kfx", ".cbz", ".epub"}:
         return output.parent / f"{output.stem}_preview"
     if output.exists() and not output.is_dir():
         raise ValueError(f"Output path exists and is not a directory: {output}")
@@ -446,6 +446,7 @@ def convert(
 ) -> None:
     """Convert CBZ, CBR, image folder, or batch directory into panel-aware KFX, CBZ, or EPUB."""
     device_profile = _resolve_profile(profile, custom_size)
+    effective_format = output_format or device_profile.default_format
     effective_direction = direction or device_profile.default_direction
     resolved_cover_size = _resolve_cover_size(cover_size)
     effective_beautify = beautify or beautify_source
@@ -461,25 +462,43 @@ def convert(
             raise ValueError("--title cannot be used with a batch archive directory.")
         if output is None:
             resolved_output = (
-                input_path
+                ConversionPipeline.resolve_batch_output_dir(
+                    input_path,
+                    None,
+                    output_format=effective_format,
+                    profile_slug=device_profile.slug,
+                )
                 if is_batch
                 else (
                     _resolve_preview_only_dir(input_path, None, beautify=effective_beautify)
                     if preview_only
                     else ConversionPipeline.resolve_single_output(
-                        input_path, None, beautify=effective_beautify
+                        input_path,
+                        None,
+                        beautify=effective_beautify,
+                        output_format=effective_format,
+                        profile_slug=device_profile.slug,
                     )
                 )
             )
         elif is_batch:
-            resolved_output = ConversionPipeline.resolve_batch_output_dir(input_path, output)
+            resolved_output = ConversionPipeline.resolve_batch_output_dir(
+                input_path,
+                output,
+                output_format=effective_format,
+                profile_slug=device_profile.slug,
+            )
         elif preview_only:
             resolved_output = _resolve_preview_only_dir(
                 input_path, output, beautify=effective_beautify
             )
         else:
             resolved_output = ConversionPipeline.resolve_single_output(
-                input_path, output, beautify=effective_beautify
+                input_path,
+                output,
+                beautify=effective_beautify,
+                output_format=effective_format,
+                profile_slug=device_profile.slug,
             )
 
         detector_cfg = _build_detector_config(
@@ -627,8 +646,13 @@ def convert(
 
     if pipeline.last_single_skipped:
         console.print(f"[yellow]Skipped (already exists):[/yellow] {rich_escape(str(out_kfx))}")
-    else:
+    elif config.output_format == OutputFormat.KFX:
         console.print(f"[green]Converted (PDOC verified):[/green] {rich_escape(str(out_kfx))}")
+    else:
+        console.print(
+            f"[green]Converted ({rich_escape(config.output_format.value)}):[/green] "
+            f"{rich_escape(str(out_kfx))}"
+        )
 
 
 @app.command("preview-panels")
@@ -886,7 +910,10 @@ def doctor(
         )
 
     console.print(table)
-    console.print("[dim]* kcc-c2e is optional when --no-kcc is passed.[/dim]")
+    console.print(
+        "[dim]* Calibre + KFX Output are required only for --format kfx; "
+        "kcc-c2e is optional for grayscale E-Ink (--no-kcc fallback).[/dim]"
+    )
     if missing_required:
         console.print(
             "[red]Missing required dependencies.[/red] Install missing tools or pass explicit "
