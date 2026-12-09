@@ -25,9 +25,11 @@ from tessera.cv.io import read_image_bgr
 from tessera.models import DetectorKind
 
 _MAX_PANEL_AREA_RATIO = 0.98
-_MAX_ASPECT_RATIO = 15.0
+_MAX_ASPECT_RATIO = 8.0
 _MIN_INK_RATIO = 0.02
 _MAX_INK_RATIO = 0.98
+_MIN_PANEL_DIM_PX = 64
+_MIN_PAGE_FOR_DIM_GUARD_PX = 256
 _UNIFORM_BORDER_MAX_STD = 20.0
 _BRIGHT_GUTTER_MIN_LUMA = 220.0
 _COLOR_GUTTER_MIN_CHROMA = 15.0
@@ -204,13 +206,16 @@ class ContourBackend:
         *,
         allow_solid_fill: bool = False,
     ) -> list[Rect]:
-        """Filter raw OpenCV contours by area ratio, aspect ratio, and ink/foreground density."""
+        """Filter raw OpenCV contours by area ratio, minimum size, aspect ratio, and ink density."""
         page_area = page_w * page_h
         max_ink = 1.0 if allow_solid_fill else self.max_ink_ratio
+        enforce_min_dim = min(page_w, page_h) >= _MIN_PAGE_FOR_DIM_GUARD_PX
         candidates: list[Rect] = []
         for contour in contours:
             x, y, w, h = cv2.boundingRect(contour)
             if w <= 0 or h <= 0:
+                continue
+            if enforce_min_dim and (w < _MIN_PANEL_DIM_PX or h < _MIN_PANEL_DIM_PX):
                 continue
 
             area_ratio = (w * h) / page_area

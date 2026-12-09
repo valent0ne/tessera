@@ -73,7 +73,7 @@ class KfxExporter:
             )
         )
         work_dir.mkdir(parents=True, exist_ok=True)
-        kpf_path = work_dir / f"{display_name}.kpf"
+        kpf_path = work_dir / "__export.kpf"
         build_kwargs: dict[str, object] = {
             "pages": pages,
             "title": metadata.title,
@@ -89,6 +89,6 @@ class KfxExporter:
             ProgressEvent(item_id, display_name, ConversionStage.COMPILING)
         )
         compiler = KfxCompiler(calibre_path)
-        staged_kfx = work_dir / f"{display_name}.kfx"
+        staged_kfx = work_dir / "__export.kfx"
         compiled = compiler.compile_and_verify(kpf_path, staged_kfx)
         return atomic_write_from_file(compiled, output_path)
