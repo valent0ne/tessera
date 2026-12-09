@@ -340,8 +340,15 @@ class KpfBuilder:
                     w, h = im.size
 
             with open(img_path, "rb") as f:
-                header = f.read(8)
-            fmt_sym = SYM_PNG if header.startswith(b"\x89PNG\r\n\x1a\n") else SYM_JPG
+                header = f.read(12)
+            if header.startswith(b"\x89PNG\r\n\x1a\n"):
+                fmt_sym = SYM_PNG
+            elif header.startswith(b"\xff\xd8\xff"):
+                fmt_sym = SYM_JPG
+            else:
+                raise ValueError(
+                    f"Unsupported KPF image format for '{img_path}'; expected PNG or JPEG."
+                )
 
             panels_info: list[dict] = [
                 {
