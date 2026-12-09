@@ -1,4 +1,4 @@
-"""OpenCV morphological contour backend for manga panel detection."""
+"""OpenCV morphological contour backend for manga and Western comic panel detection."""
 
 from __future__ import annotations
 
@@ -28,10 +28,14 @@ _MAX_PANEL_AREA_RATIO = 0.98
 _MAX_ASPECT_RATIO = 15.0
 _MIN_INK_RATIO = 0.02
 _MAX_INK_RATIO = 0.98
+_UNIFORM_BORDER_MAX_STD = 20.0
+_BRIGHT_GUTTER_MIN_LUMA = 220.0
+_COLOR_GUTTER_MIN_CHROMA = 15.0
+_BLANK_DIST_P99_THRESHOLD = 15.0
 
 
 class ContourBackend:
-    """Detects comic/manga panels via bilateral filtering, Otsu thresholding, and contours."""
+    """Detects comic/manga panels across white, dark, colored, and full-bleed gutters."""
 
     kind: DetectorKind = DetectorKind.CONTOUR
 
@@ -59,6 +63,73 @@ class ContourBackend:
         self.max_merged_area_ratio = max_merged_area_ratio
         self.min_fill_ratio = min_fill_ratio
 
+    @staticmethod
+    def _sample_border_pixels(image: np.ndarray) -> np.ndarray:
+        """Collect pixels from the 4 outer perimeter strips to characterize the gutter."""
+        page_h, page_w = image.shape[:2]
+        strip = min(6, max(1, min(page_h, page_w) // 40))
+        top = image[:strip, :].reshape(-1, image.shape[2] if image.ndim == 3 else 1)
+        bottom = image[-strip:, :].reshape(-1, image.shape[2] if image.ndim == 3 else 1)
+        left = image[:, :strip].reshape(-1, image.shape[2] if image.ndim == 3 else 1)
+        right = image[:, -strip:].reshape(-1, image.shape[2] if image.ndim == 3 else 1)
+        return np.vstack((top, bottom, left, right))
+
+    def _segment_foreground_mask(
+        self,
+        image: np.ndarray,
+        *,
+        is_rgb: bool = False,
+    ) -> tuple[np.ndarray, bool]:
+        """Return (binary_foreground_mask, allow_solid_fill) adapting to gutter color."""
+        if image.ndim == 2:
+            gray = image
+            color_img = image[:, :, np.newaxis]
+        else:
+            code = cv2.COLOR_RGB2GRAY if is_rgb else cv2.COLOR_BGR2GRAY
+            gray = cv2.cvtColor(image, code)
+            color_img = image
+
+        border_pixels = self._sample_border_pixels(color_img)
+        border_median = np.median(border_pixels, axis=0)
+        border_std = float(np.max(np.std(border_pixels.astype(np.float32), axis=0)))
+        border_luma = float(np.mean(border_median))
+        border_chroma = float(np.max(border_median) - np.min(border_median))
+
+        # Standard bright white gutter (classic B&W manga or white-gutter comics).
+        if border_std <= _UNIFORM_BORDER_MAX_STD and (
+            border_luma >= _BRIGHT_GUTTER_MIN_LUMA and border_chroma <= _COLOR_GUTTER_MIN_CHROMA
+        ):
+            filtered = cv2.bilateralFilter(gray, 9, 75, 75)
+            _, binary = cv2.threshold(
+                filtered, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU
+            )
+            return binary, False
+
+        # Dark/black or solid colored gutters: segment foreground by distance from gutter color.
+        if border_std <= _UNIFORM_BORDER_MAX_STD:
+            blurred = cv2.bilateralFilter(image, 9, 75, 75) if image.ndim == 3 else cv2.bilateralFilter(gray, 9, 75, 75)
+            if blurred.ndim == 2:
+                diff = np.abs(blurred.astype(np.float32) - float(border_median[0]))
+            else:
+                diff = np.linalg.norm(
+                    blurred.astype(np.float32) - border_median.astype(np.float32),
+                    axis=2,
+                )
+                diff = np.clip(diff / np.sqrt(3.0), 0.0, 255.0)
+            if float(np.percentile(diff, 99)) < _BLANK_DIST_P99_THRESHOLD:
+                return np.zeros_like(gray, dtype=np.uint8), True
+            dist_u8 = diff.astype(np.uint8)
+            _, binary = cv2.threshold(
+                dist_u8, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU
+            )
+            return binary, True
+
+        # High-variance border (full-bleed artwork): edge-guided fallback.
+        filtered = cv2.bilateralFilter(gray, 9, 75, 75)
+        edges = cv2.Canny(filtered, 40, 120)
+        edge_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+        return cv2.dilate(edges, edge_kernel), True
+
     def detect_raw_rects(
         self,
         image: np.ndarray,
@@ -67,18 +138,18 @@ class ContourBackend:
     ) -> list[Rect]:
         """Extract filtered (unpadded, pre-NMS) panel rectangles from an in-memory image."""
         page_h, page_w = image.shape[:2]
-        if image.ndim == 2:
-            gray = image
-        else:
-            code = cv2.COLOR_RGB2GRAY if is_rgb else cv2.COLOR_BGR2GRAY
-            gray = cv2.cvtColor(image, code)
-        filtered = cv2.bilateralFilter(gray, 9, 75, 75)
-        _, binary = cv2.threshold(filtered, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        binary, allow_solid_fill = self._segment_foreground_mask(image, is_rgb=is_rgb)
 
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
         closed = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
         contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        return self._filter_contours(contours, binary, page_w, page_h)
+        return self._filter_contours(
+            contours,
+            binary,
+            page_w,
+            page_h,
+            allow_solid_fill=allow_solid_fill,
+        )
 
     def detect(self, image_path: Path) -> DetectionResult:
         """Detect panels on a single page; returns panels=[] when no contours survive."""
@@ -130,9 +201,12 @@ class ContourBackend:
         binary: np.ndarray,
         page_w: int,
         page_h: int,
+        *,
+        allow_solid_fill: bool = False,
     ) -> list[Rect]:
-        """Filter raw OpenCV contours by area ratio, aspect ratio, and ink density."""
+        """Filter raw OpenCV contours by area ratio, aspect ratio, and ink/foreground density."""
         page_area = page_w * page_h
+        max_ink = 1.0 if allow_solid_fill else self.max_ink_ratio
         candidates: list[Rect] = []
         for contour in contours:
             x, y, w, h = cv2.boundingRect(contour)
@@ -149,7 +223,7 @@ class ContourBackend:
 
             roi = binary[y : y + h, x : x + w]
             ink_ratio = cv2.countNonZero(roi) / (w * h)
-            if not (self.min_ink_ratio <= ink_ratio <= self.max_ink_ratio):
+            if not (self.min_ink_ratio <= ink_ratio <= max_ink):
                 continue
 
             candidates.append((x, y, w, h))

@@ -344,6 +344,7 @@ class ConversionPipeline:
                             page_height=page.height,
                             is_spread=page.is_spread,
                             padding=padding,
+                            direction=direction,
                         )
                     }
                 )
