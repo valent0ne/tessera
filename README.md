@@ -33,7 +33,7 @@ Any preset axis can be overridden on the command line (e.g., `--profile ipad -d 
   - **`epub`:** Fixed-Layout EPUB 3 (`rendition:layout=pre-paginated`, LTR/RTL `page-progression-direction`, Apple Books `5.6 MP` image-size compliance).
 - **Guided View Panel Detection (3-Layer Architecture):**
   - **Layer 1 (`contour`):** Built-in OpenCV gutter-agnostic contour extraction (supports white, dark/black, and colored gutters), containment pruning, IoU NMS, and recursive XY-cut spatial reading-order sorting (RTL manga, LTR Western comics, and 4-koma strips).
-  - **Layer 2 (`onnx`, optional `[onnx]` extra):** ONNX Runtime YOLO panel detector (`manga109-yolo-s` / `manga109-yolo-n`) with SHA-256-verified weight caching.
+  - **Layer 2 (`onnx`, optional `[onnx]` extra):** ONNX Runtime YOLO panel detector (`manga109-yolo-s` default, `manga109-yolo-n`, `panel-yolo26n-1024`) with SHA-256-verified weight caching.
   - **Layer 3 (`magi`, optional `[magi]` extra):** GPU-accelerated Magi (`magiv3` / `magiv2`) for panel detection and reading order (opt-in via `--allow-remote-code`).
   - **`auto` (default):** Resolves `magi` (when GPU, cached weights, and `--allow-remote-code` are present) -> `onnx` (when `onnxruntime` and cached weights are present) -> `contour` fallback.
 - **Color & E-Ink Preprocessing:** Color-preserving sRGB pipeline (EXIF orientation, ICC normalization, aspect-preserving resize, JPEG/WebP/PNG quality control) alongside KCC (`kcc-c2e`) and pure-Pillow E-Ink preprocessing (`--no-kcc`).
@@ -84,9 +84,18 @@ Optional extras for neural panel detection and benchmarking:
 
 ```bash
 uv sync --extra onnx        # Layer 2: ONNX Runtime YOLO detector
-uv sync --extra magi        # Layer 3: PyTorch/Transformers Magi detector (GPU)
+uv sync --extra magi        # Layer 3: PyTorch/Transformers Magi detector (CUDA 12.8 on Win/Linux; MPS/CPU on macOS)
 uv sync --extra benchmark   # PopManga / CoMix dataset evaluation
 ```
+
+## Recommended Pipelines (B&W Manga vs. Full-Color Western Comics)
+
+- **B&W Manga (`rtl`):**
+  - **Kindle E-Ink (`-p kindle-bw` / `-p kindle-scribe`):** Uses KCC E-Ink dithering/contrast (or pure-Pillow `--no-kcc`), RTL spread splitting, and PDOC KFX Guided View. Pair with `--detector magi --allow-remote-code` (GPU, strongest on complex overlapping manga) or `--detector onnx` (`manga109-yolo-s` default, or `--detector-model panel-yolo26n-1024` for dense strip panels).
+  - **Tablets (`-p ipad -d rtl` / `-p android-tablet -d rtl`):** Clean RTL CBZ (`JPEG` or `WebP`) with `ComicInfo.xml` `<Manga>YesAndRightToLeft</Manga>`.
+- **Full-Color Western Comics (`ltr`):**
+  - **Guided View / Panel-by-Panel (`-p kindle-color`, `-p iphone`, `-p android-phone`):** Uses the sRGB color-preserving pipeline, LTR sorting/spreads, and `ComicInfo.xml` / PDOC KFX metadata. Pair with **`--detector onnx`** (`manga109-yolo-s`, active by default when `[onnx]` + cached weights are installed), which performs best empirically across full-bleed, inset, and dark-gutter Western layouts without requiring GPU or `--allow-remote-code`.
+  - **Full-Page Tablet & Apple Books (`-p ipad`, `-p android-tablet`, `-p apple-books`):** Automatically skips panel detection for fast, lossless-aspect sRGB conversion (`JPEG`, `WebP`, or `<= 5.6 MP` Fixed-Layout EPUB 3).
 
 ## Usage
 
@@ -152,11 +161,25 @@ uv run tessera convert -i "Graphic Novel.cbz" -p apple-books
 uv run tessera convert -i ./Comics -o ./Output -p ipad -w 4 --beautify --skip-existing
 ```
 
+### Batch & Benchmark (`benchmark`)
+
+Evaluate detection accuracy (`P@50`, `R@50`, `mIoU`, `PairAcc`, `Kendall's tau`), speed, and memory against PopManga, CoMix, or a local JSON/COCO dataset:
+
+```bash
+uv run tessera benchmark --dataset popmanga --split unseen --limit 50 --backends contour,onnx,magi --allow-remote-code
+uv run tessera benchmark --dataset comix --limit 50 --backends contour,onnx
+uv run tessera benchmark --dataset local --pages-dir ./pages --truth ./truth.json --backends contour
+```
+
 ## Kindle USB Sideloading (`PDOC`)
 
 1. Connect your Kindle via USB.
 2. Copy generated `.kfx` files into the Kindle's `documents/` folder.
 3. Safely eject the Kindle. `tessera` tags and verifies every `.kfx` output as `PDOC` so covers and Guided View panel zoom work natively via USB sideloading.
+
+## AI Assistance Notice
+
+Parts of `tessera`'s codebase, test suite, and documentation were developed with AI coding assistance and reviewed, tested, and verified by the maintainer.
 
 ## License
 
