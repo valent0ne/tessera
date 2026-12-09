@@ -26,6 +26,7 @@ from tessera.models import (
     PageAsset,
     ReadingDirection,
     SpreadMode,
+    is_double_page_spread,
 )
 from tessera.platform import (
     PlatformDiscovery,
@@ -309,7 +310,7 @@ class EinkKccBackend:
                     width=width,
                     height=height,
                     is_cover=(idx == 0),
-                    is_spread=(width > height),
+                    is_spread=is_double_page_spread(width, height),
                 )
             )
         return result
@@ -442,14 +443,12 @@ class EinkPillowBackend:
         rendered: list[tuple[Path, int, int, bool, Path]] = []
         with Image.open(page.source_path) as raw:
             gray = self._to_grayscale(raw)
-            pre_crop_spread = page.is_spread or (gray.width > gray.height)
-            cropped = self._autocrop_white(gray)
-            variants, keep_spread = self._handle_spread(
-                cropped, pre_crop_spread, config
-            )
+            is_spread = is_double_page_spread(gray.width, gray.height)
+            variants, keep_spread = self._handle_spread(gray, is_spread, config)
             for var_idx, variant in enumerate(variants):
+                cropped_variant = self._autocrop_white(variant)
                 final_img = self._render_eink_page(
-                    variant, target_size, keep_spread=keep_spread
+                    cropped_variant, target_size, keep_spread=keep_spread
                 )
                 tmp_path = processed_dir / f"__tmp_{page_idx:06d}_{var_idx}.png"
                 final_img.save(tmp_path, format="PNG", optimize=True)
@@ -623,7 +622,7 @@ class ColorPillowBackend:
         rendered: list[tuple[Path, int, int, bool, Path]] = []
         with Image.open(page.source_path) as raw:
             srgb = _normalize_to_srgb(raw)
-            is_spread = page.is_spread or (srgb.width > srgb.height)
+            is_spread = is_double_page_spread(srgb.width, srgb.height)
             variants, keep_spread = _handle_spread(srgb, is_spread, config)
             for var_idx, variant in enumerate(variants):
                 final_img = self._fit_color_page(
@@ -752,6 +751,12 @@ class ImagePreprocessor:
                     source_path=cover_source,
                     cover_size=config.cover_size,
                     image_format=cover_format,
+                    split_half=(
+                        pages[0].is_spread
+                        and config.spread_mode == SpreadMode.SPLIT
+                        and len(processed) > len(pages)
+                    ),
+                    direction=config.direction,
                 )
         return processed
 
@@ -762,6 +767,8 @@ class ImagePreprocessor:
         source_path: Path,
         cover_size: tuple[int, int],
         image_format: ImageFormat | None = None,
+        split_half: bool = False,
+        direction: ReadingDirection = ReadingDirection.RTL,
     ) -> None:
         """Stretch the cover image to exact cover_size edge-to-edge without borders."""
         if cover_page.processed_path is None:
@@ -769,6 +776,14 @@ class ImagePreprocessor:
         target_w, target_h = cover_size
         with Image.open(source_path) as raw:
             rgb = _normalize_to_srgb(raw)
+
+        if split_half and rgb.width > 1:
+            mid = rgb.width // 2
+            rgb = (
+                rgb.crop((mid, 0, rgb.width, rgb.height))
+                if direction == ReadingDirection.RTL
+                else rgb.crop((0, 0, mid, rgb.height))
+            )
 
         resized = rgb.resize((target_w, target_h), Image.Resampling.LANCZOS)
 

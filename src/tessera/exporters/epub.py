@@ -1,4 +1,4 @@
-"""Fixed-Layout EPUB 3 exporter (Apple Books 5.6 MP compliant)."""
+"""Fixed-Layout EPUB 3 exporter (Apple Books 5.6 MP and Core Media Type compliant)."""
 
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ _MEDIA_TYPES: dict[str, str] = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".png": "image/png",
-    ".webp": "image/webp",
 }
 
 _CONTAINER_XML = """<?xml version="1.0" encoding="utf-8"?>
@@ -62,37 +61,41 @@ img.page {
 """
 
 
-def _enforce_megapixel_cap(
+def _prepare_epub_image(
     img_path: Path,
     max_megapixels: float,
     image_format: ImageFormat,
     quality: int,
 ) -> tuple[bytes, int, int, str]:
-    """Read image bytes, downscaling via math.floor if pixel count exceeds max_megapixels."""
+    """Read image bytes, converting non-EPUB formats (e.g. WebP) and enforcing max_megapixels."""
     max_pixels = int(max_megapixels * 1_000_000)
     with Image.open(img_path) as im:
         w, h = im.size
         suffix = img_path.suffix.lower() or ".jpg"
-        if w * h <= max_pixels or max_pixels <= 0:
+        needs_reencode = suffix not in _MEDIA_TYPES
+        exceeds_cap = max_pixels > 0 and (w * h > max_pixels)
+
+        if not needs_reencode and not exceeds_cap:
             return img_path.read_bytes(), w, h, suffix
 
-        mp_scale = math.sqrt(max_pixels / float(w * h))
-        new_w = max(1, math.floor(w * mp_scale))
-        new_h = max(1, math.floor(h * mp_scale))
-        resized = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        if exceeds_cap:
+            mp_scale = math.sqrt(max_pixels / float(w * h))
+            new_w = max(1, math.floor(w * mp_scale))
+            new_h = max(1, math.floor(h * mp_scale))
+            target_img = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        else:
+            new_w, new_h = w, h
+            target_img = im.copy()
+
         buf = io.BytesIO()
-        if image_format == ImageFormat.WEBP:
-            to_save = resized.convert("RGB") if resized.mode not in ("RGB", "L") else resized
-            to_save.save(buf, format="WEBP", quality=quality, method=4)
-            out_ext = ".webp"
-        elif image_format == ImageFormat.PNG:
-            resized.save(buf, format="PNG", optimize=True)
+        if image_format == ImageFormat.PNG:
+            target_img.save(buf, format="PNG", optimize=True)
             out_ext = ".png"
         else:
-            to_save = resized.convert("RGB") if resized.mode not in ("RGB", "L") else resized
+            to_save = target_img.convert("RGB") if target_img.mode not in ("RGB", "L") else target_img
             to_save.save(buf, format="JPEG", quality=quality, optimize=True)
             out_ext = ".jpg"
-        resized.close()
+        target_img.close()
         return buf.getvalue(), new_w, new_h, out_ext
 
 
@@ -128,7 +131,7 @@ class EpubExporter:
             raise ValueError("Cannot build EPUB without at least one page")
 
         reporter = progress or NullProgressReporter()
-        display_name = book_name or metadata.title
+        display_name = book_name or metadata.title or "Untitled"
         item_id = book_id or str(config.input_path)
         reporter.on_book_stage(
             ProgressEvent(
@@ -145,7 +148,7 @@ class EpubExporter:
 
         for idx, page in enumerate(pages):
             img_path = page.processed_path or page.source_path
-            payload, w, h, ext = _enforce_megapixel_cap(
+            payload, w, h, ext = _prepare_epub_image(
                 img_path,
                 max_mp,
                 config.image_format,
@@ -159,19 +162,30 @@ class EpubExporter:
         prog_dir = "rtl" if config.direction == ReadingDirection.RTL else "ltr"
         book_uuid = f"urn:uuid:{uuid.uuid4()}"
         modified_ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        escaped_title = html.escape(metadata.title)
+        safe_title = metadata.title.strip() or "Untitled"
+        escaped_title = html.escape(safe_title)
         escaped_lang = html.escape(metadata.language or "en")
 
-        creator_line = (
-            f'    <dc:creator>{html.escape(metadata.author)}</dc:creator>\n'
-            if metadata.author
-            else ""
-        )
-        series_line = (
-            f'    <meta property="belongs-to-collection" id="series">{html.escape(metadata.series)}</meta>\n'
-            if metadata.series
-            else ""
-        )
+        extra_meta: list[str] = []
+        if metadata.author:
+            extra_meta.append(f"    <dc:creator>{html.escape(metadata.author)}</dc:creator>")
+        if metadata.publisher:
+            extra_meta.append(f"    <dc:publisher>{html.escape(metadata.publisher)}</dc:publisher>")
+        if metadata.year is not None:
+            extra_meta.append(f"    <dc:date>{metadata.year}</dc:date>")
+        if metadata.series:
+            extra_meta.append(
+                f'    <meta property="belongs-to-collection" id="series">{html.escape(metadata.series)}</meta>'
+            )
+            extra_meta.append(
+                '    <meta refines="#series" property="collection-type">series</meta>'
+            )
+            if metadata.number:
+                extra_meta.append(
+                    f'    <meta refines="#series" property="group-position">{html.escape(metadata.number)}</meta>'
+                )
+
+        extra_meta_block = ("\n".join(extra_meta) + "\n") if extra_meta else ""
 
         manifest_items: list[str] = [
             '    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
@@ -190,7 +204,8 @@ class EpubExporter:
             manifest_items.append(
                 f'    <item id="{page_id}" href="{xhtml_href}" media-type="application/xhtml+xml"/>'
             )
-            spine_items.append(f'    <itemref idref="{page_id}"/>')
+            spread_prop = ' properties="rendition:page-spread-center"' if idx == 0 else ""
+            spine_items.append(f'    <itemref idref="{page_id}"{spread_prop}/>')
             label = "Cover" if idx == 0 else f"Page {idx}"
             nav_items.append(f'        <li><a href="{xhtml_href}">{label}</a></li>')
 
@@ -202,8 +217,7 @@ class EpubExporter:
             f'    <dc:identifier id="pub-id">{book_uuid}</dc:identifier>\n'
             f'    <dc:title>{escaped_title}</dc:title>\n'
             f'    <dc:language>{escaped_lang}</dc:language>\n'
-            f"{creator_line}"
-            f"{series_line}"
+            f"{extra_meta_block}"
             f'    <meta property="dcterms:modified">{modified_ts}</meta>\n'
             '    <meta property="rendition:layout">pre-paginated</meta>\n'
             '    <meta property="rendition:orientation">auto</meta>\n'
