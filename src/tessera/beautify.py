@@ -1,4 +1,4 @@
-"""Filename and title beautification utilities for manga archives."""
+"""Filename and title beautification utilities for comic and manga archives."""
 
 from __future__ import annotations
 
@@ -6,18 +6,18 @@ import re
 from pathlib import Path
 
 _BRACKET_TAG_RE = re.compile(r"\[[^\]]*\]")
-_NON_YEAR_PAREN_TAG_RE = re.compile(r"\((?!(?:19|20)\d{2}\))[^)]*\)")
+_NON_YEAR_PAREN_TAG_RE = re.compile(r"\((?!(?:19|20)\d{2}\)|(?:TPB|HC|GN)\))[^)]*\)", re.IGNORECASE)
 _MULTI_SPACE_RE = re.compile(r"\s+")
-_TRAILING_SEPARATOR_RE = re.compile(r"\s+[-_]+$")
+_TRAILING_SEPARATOR_RE = re.compile(r"\s+[-_:]+$")
 
 
 def beautify_name(stem: str) -> str:
-    """Strip release tags from a filename stem while preserving title, volume/chapter, and year.
+    """Strip release tags from a filename stem while preserving title, issue/volume, and year.
 
     Removes bracketed ``[...]`` tags and parenthesized ``(...)`` tags except
-    4-digit release years (``19xx`` / ``20xx``), normalizes whitespace, and trims
-    dangling trailing separators. Falls back to ``stem`` if cleaning yields an
-    empty string.
+    4-digit release years (``19xx`` / ``20xx``) and edition markers like
+    ``(TPB)``/``(HC)``, normalizes whitespace, and trims dangling trailing
+    separators. Falls back to ``stem`` if cleaning yields an empty string.
     """
     cleaned = _BRACKET_TAG_RE.sub(" ", stem)
     cleaned = _NON_YEAR_PAREN_TAG_RE.sub(" ", cleaned)
