@@ -9,6 +9,7 @@ description = "Cross-platform headless CLI to convert CBZ/CBR comics & manga int
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.11"
+keywords = ["comic", "manga", "cbz", "cbr", "kfx", "epub", "kindle", "ipad", "guided-view", "panel-detection"]
 dependencies = [
     "opencv-python-headless>=4.8.0",
     "pillow>=10.0.0",
@@ -49,6 +50,11 @@ benchmark = [
 
 [project.scripts]
 tessera = "tessera.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/valent0ne/tessera"
+Repository = "https://github.com/valent0ne/tessera"
+Issues = "https://github.com/valent0ne/tessera/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tessera"]

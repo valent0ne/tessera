@@ -413,7 +413,7 @@ def convert(
         bool,
         typer.Option(
             "--preview-only",
-            help="Render panel preview PNGs and exit without compiling KPF/KFX.",
+            help="Render panel preview PNGs and exit without exporting KFX/CBZ/EPUB.",
         ),
     ] = False,
     skip_existing: Annotated[
@@ -968,7 +968,9 @@ def models_list() -> None:
 def models_fetch(
     name: Annotated[
         str,
-        typer.Argument(help="Model key to download (e.g. manga109-yolo-s, manga109-yolo-n, magiv3)."),
+        typer.Argument(
+            help="Model key to download (e.g. manga109-yolo-s, manga109-yolo-n, panel-yolo26n-1024, magiv3)."
+        ),
     ] = models_hub.DEFAULT_ONNX_MODEL_KEY,
     force: Annotated[
         bool,
