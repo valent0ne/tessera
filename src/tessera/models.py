@@ -81,6 +81,16 @@ COMPACT_MAX_SHORT_EDGE: int = 1150
 LARGE_MIN_SHORT_EDGE: int = 1600
 APPLE_BOOKS_MAX_MEGAPIXELS: float = 5.6
 CBZ_PANELS_MIN_WORK_WIDTH: int = 2048
+MIN_SPREAD_ASPECT_RATIO: float = 1.15
+MAX_SPREAD_ASPECT_RATIO: float = 2.30
+
+
+def is_double_page_spread(width: int, height: int) -> bool:
+    """Return True when dimensions fall within the realistic two-page spread aspect window."""
+    if width <= 0 or height <= 0:
+        return False
+    ratio = width / float(height)
+    return MIN_SPREAD_ASPECT_RATIO <= ratio <= MAX_SPREAD_ASPECT_RATIO
 
 
 @dataclass(frozen=True)
@@ -557,8 +567,8 @@ class ConversionConfig(BaseModel):
             self.direction = self.profile.default_direction
         if "max_megapixels" not in explicit:
             self.max_megapixels = self.profile.max_megapixels
-        if self.output_format == OutputFormat.KFX and self.image_format == ImageFormat.WEBP:
-            # KPF Ion containers only accept JPEG or PNG resources.
+        if self.output_format in (OutputFormat.KFX, OutputFormat.EPUB) and self.image_format == ImageFormat.WEBP:
+            # KPF Ion containers and EPUB 3 Core Media Types require JPEG/PNG.
             self.image_format = ImageFormat.JPEG
         return self
 
