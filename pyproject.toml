@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tessera"
+version = "0.1.0"
+description = "Cross-platform headless CLI to convert CBZ/CBR comics & manga into panel-aware KFX, CBZ, and EPUB 3 outputs"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = [
+    "opencv-python-headless>=4.8.0",
+    "pillow>=10.0.0",
+    "typer[all]>=0.9.0",
+    "rich>=13.0.0",
+    "pydantic>=2.0.0",
+    "rarfile>=4.0",
+    "KindleComicConverter @ git+https://github.com/ciromattia/kcc.git",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+onnx = [
+    "onnxruntime>=1.17",
+    "platformdirs>=4.0",
+]
+magi = [
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "transformers>=4.40,<4.50",
+    "einops>=0.7",
+    "timm>=0.9",
+    "platformdirs>=4.0",
+    "huggingface_hub>=0.23",
+    "scipy>=1.11",
+    "pytorch-metric-learning>=2.0,<3.0",
+    "shapely>=2.0",
+    "networkx>=3.0",
+    "matplotlib>=3.7",
+]
+benchmark = [
+    "datasets>=2.18,<4.0",
+    "mloader>=1.1",
+    "psutil>=5.9",
+]
+
+[project.scripts]
+tessera = "tessera.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tessera"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
+torchvision = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
