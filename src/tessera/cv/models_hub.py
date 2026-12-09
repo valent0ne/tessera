@@ -20,6 +20,11 @@ MANGA109_YOLO_REVISION = "6b5730a9f1f34581b87468f2c609e3269a9faccf"
 MANGA109_FRAME_CLASS_ID = 2  # labels.json: ["body", "face", "frame", "text"]
 MANGA109_TEXT_CLASS_ID = 3
 
+YOLO26N_REPO_ID = "mednasserallah/manga-panel-detector-yolo26n-onnx"
+YOLO26N_REVISION = "f6b7f3cb2bada1ec7d8b16501f9c984890811445"
+YOLO26N_PANEL_CLASS_ID = 0
+YOLO26N_TEXT_CLASS_ID = 1
+
 DEFAULT_MAGI_MODEL_KEY = "magiv3"
 MAGIV3_REPO_ID = "ragavsachdeva/magiv3"
 MAGIV3_REVISION = "49c73a225122d53adbaa26d53868be81a57706e2"
@@ -30,6 +35,12 @@ _MANGA109_LICENSE_NOTICE = (
     "Weights from deepghs/manga109_yolo (Hugging Face), trained on the "
     "Manga109-s dataset (hal-utokyo/Manga109-s). Subject to Manga109-s "
     "academic/non-commercial dataset terms and upstream model repository license."
+)
+
+_YOLO26N_LICENSE_NOTICE = (
+    "Apache-2.0 ONNX export (mednasserallah/manga-panel-detector-yolo26n-onnx) of "
+    "leoxs22/manga-panel-detector-yolo26n, trained on Manga109-s "
+    "(hal-utokyo/Manga109-s). Subject to Apache-2.0 and Manga109-s dataset terms."
 )
 
 _MAGI_LICENSE_NOTICE = (
@@ -92,6 +103,22 @@ _MODEL_REGISTRY: dict[str, ModelSpec] = {
         input_size=640,
         text_class_id=MANGA109_TEXT_CLASS_ID,
     ),
+    "panel-yolo26n-1024": ModelSpec(
+        key="panel-yolo26n-1024",
+        repo_id=YOLO26N_REPO_ID,
+        revision=YOLO26N_REVISION,
+        filename="manga_panel_detector_fp32_1024.onnx",
+        sha256="e66667bc6d5f00013ff27efc15d21e521825369d44dfd5d7f6e43cda2ca512b7",
+        panel_class_id=YOLO26N_PANEL_CLASS_ID,
+        source_url=_hf_resolve_url(
+            YOLO26N_REPO_ID,
+            YOLO26N_REVISION,
+            "manga_panel_detector_fp32_1024.onnx",
+        ),
+        license_notice=_YOLO26N_LICENSE_NOTICE,
+        input_size=1024,
+        text_class_id=YOLO26N_TEXT_CLASS_ID,
+    ),
 }
 
 _MODEL_ALIASES: dict[str, str] = {
@@ -100,6 +127,9 @@ _MODEL_ALIASES: dict[str, str] = {
     "manga109-yolo": DEFAULT_ONNX_MODEL_KEY,
     "manga109_yolo": DEFAULT_ONNX_MODEL_KEY,
     MANGA109_YOLO_REPO_ID: DEFAULT_ONNX_MODEL_KEY,
+    "yolo26n": "panel-yolo26n-1024",
+    "yolo26n-1024": "panel-yolo26n-1024",
+    YOLO26N_REPO_ID: "panel-yolo26n-1024",
 }
 
 
