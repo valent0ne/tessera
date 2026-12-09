@@ -16,7 +16,7 @@ from typing import Protocol
 import rarfile
 from PIL import Image
 
-from tessera.models import PageAsset
+from tessera.models import PageAsset, is_double_page_spread
 from tessera.platform import PlatformDiscovery
 
 IMAGE_EXTENSIONS = frozenset(
@@ -203,6 +203,8 @@ class ArchiveExtractor:
                 continue
             rel = path.relative_to(root_dir)
             parts = list(rel.parts)
+            if any(part.lower() in _IGNORED_DIRS or part.startswith(".") for part in parts):
+                continue
             if comic_info is None and parts and parts[-1].lower() == "comicinfo.xml":
                 comic_info = resolved.read_bytes()
                 continue
@@ -232,6 +234,8 @@ class ArchiveExtractor:
             ext_attr = getattr(info, "external_attr", 0)
             if isinstance(ext_attr, int) and stat.S_ISLNK(ext_attr >> 16):
                 continue
+            if any(part.lower() in _IGNORED_DIRS or part.startswith(".") for part in parts):
+                continue
             if comic_info is None and parts and parts[-1].lower() == "comicinfo.xml":
                 with archive.open(info) as src:
                     comic_info = src.read()
@@ -259,12 +263,15 @@ class ArchiveExtractor:
 
     @staticmethod
     def _verify_and_measure(image_path: Path, display_name: str) -> tuple[int, int]:
-        """Verify image integrity via Pillow and return (width, height)."""
+        """Verify image integrity via Pillow and return EXIF-aware (width, height)."""
         try:
             with Image.open(image_path) as img:
                 img.verify()
             with Image.open(image_path) as img:
                 width, height = img.size
+                orientation = img.getexif().get(274)
+                if orientation in {5, 6, 7, 8}:
+                    width, height = height, width
         except Exception as exc:
             raise ValueError(
                 f"Corrupted or unreadable image '{display_name}': {exc}"
@@ -326,7 +333,7 @@ class ArchiveExtractor:
                     width=width,
                     height=height,
                     is_cover=(index == 0),
-                    is_spread=(width > height),
+                    is_spread=is_double_page_spread(width, height),
                 )
             )
 
