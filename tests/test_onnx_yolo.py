@@ -534,6 +534,13 @@ class TestModelsHub:
         assert default_spec.text_class_id == MANGA109_TEXT_CLASS_ID == 3
         assert get_model_spec("manga109-yolo-n").text_class_id == MANGA109_TEXT_CLASS_ID
 
+        y26 = get_model_spec("panel-yolo26n-1024")
+        assert y26.input_size == 1024
+        assert y26.panel_class_id == 0
+        assert y26.text_class_id == 1
+        assert len(y26.sha256) == 64
+        assert get_model_spec("yolo26n").key == "panel-yolo26n-1024"
+
     def test_resolve_model_spec_distinguishes_paths_and_repo_ids(self, tmp_path: Path) -> None:
         onnx_file = tmp_path / "custom.onnx"
         assert resolve_model_spec(str(onnx_file)) == (onnx_file, None)
