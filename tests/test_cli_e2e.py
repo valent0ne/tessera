@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -1581,3 +1582,104 @@ def test_convert_batch_streams_each_outcome_once_and_escapes_brackets(
     assert "[scans] Vol 02 [bold].kfx" in result.output
     assert "[scans] Vol 03 [red].cbz" in result.output
     assert "1/3 succeeded, 1 skipped, 1 failed." in result.output
+
+
+def test_convert_color_contour_auto_fallback_prints_onnx_tip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cbz_path = _make_cbz(tmp_path / "color_tip.cbz", num_pages=1)
+    TestConvertCliMocked._mock_calibre(tmp_path, monkeypatch, pdoc_valid=True)
+
+    # Force auto chain to resolve only to contour
+    from tessera.cv.backends.contour import ContourBackend
+
+    monkeypatch.setattr(
+        "tessera.cv.backends.resolve_auto_chain",
+        lambda cfg: [ContourBackend()],
+    )
+
+    auto_res = runner.invoke(
+        app,
+        [
+            "convert",
+            "-i",
+            str(cbz_path),
+            "-o",
+            str(tmp_path / "auto.kfx"),
+            "-p",
+            "kindle-color",
+        ],
+        env={"COLUMNS": "240"},
+    )
+    assert auto_res.exit_code == 0, auto_res.output
+    assert "manga109-yolo-s" in auto_res.output
+
+    explicit_res = runner.invoke(
+        app,
+        [
+            "convert",
+            "-i",
+            str(cbz_path),
+            "-o",
+            str(tmp_path / "explicit.kfx"),
+            "-p",
+            "kindle-color",
+            "--detector",
+            "contour",
+        ],
+        env={"COLUMNS": "240"},
+    )
+    assert explicit_res.exit_code == 0, explicit_res.output
+    assert "manga109-yolo-s" not in explicit_res.output
+
+
+def test_convert_ipad_cbz_prints_webp_tip_only_when_output_bloats(
+    tmp_path: Path,
+) -> None:
+    # Create a tiny-byte WebP input CBZ that expands >25% when re-encoded to JPEG
+    webp_cbz = tmp_path / "compact_webp.cbz"
+    with zipfile.ZipFile(webp_cbz, "w", compression=zipfile.ZIP_STORED) as zf:
+        img = Image.new("RGB", (1800, 2600), (120, 140, 160))
+        buf = BytesIO()
+        img.save(buf, format="WEBP", lossless=False, quality=10)
+        zf.writestr("page_001.webp", buf.getvalue())
+
+    bloat_res = runner.invoke(
+        app,
+        [
+            "convert",
+            "-i",
+            str(webp_cbz),
+            "-o",
+            str(tmp_path / "bloat_out.cbz"),
+            "-p",
+            "ipad",
+        ],
+        env={"COLUMNS": "240"},
+    )
+    assert bloat_res.exit_code == 0, bloat_res.output
+    assert "--image-format webp" in bloat_res.output
+
+    # Uncompressed PNG input shrinks significantly when converted to JPEG -> no tip
+    png_cbz = tmp_path / "large_png.cbz"
+    with zipfile.ZipFile(png_cbz, "w", compression=zipfile.ZIP_STORED) as zf:
+        img = Image.effect_noise((1200, 1800), 40).convert("RGB")
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        zf.writestr("page_001.png", buf.getvalue())
+
+    shrink_res = runner.invoke(
+        app,
+        [
+            "convert",
+            "-i",
+            str(png_cbz),
+            "-o",
+            str(tmp_path / "shrink_out.cbz"),
+            "-p",
+            "ipad",
+        ],
+        env={"COLUMNS": "240"},
+    )
+    assert shrink_res.exit_code == 0, shrink_res.output
+    assert "--image-format webp" not in shrink_res.output
