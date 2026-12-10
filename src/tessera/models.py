@@ -81,7 +81,7 @@ COMPACT_MAX_SHORT_EDGE: int = 1150
 LARGE_MIN_SHORT_EDGE: int = 1600
 APPLE_BOOKS_MAX_MEGAPIXELS: float = 5.6
 CBZ_PANELS_MIN_WORK_WIDTH: int = 2048
-MIN_SPREAD_ASPECT_RATIO: float = 1.15
+MIN_SPREAD_ASPECT_RATIO: float = 1.25
 MAX_SPREAD_ASPECT_RATIO: float = 2.30
 
 
@@ -217,7 +217,7 @@ _CANONICAL_PRESETS: dict[str, _DevicePresetSpec] = {
         default_format=OutputFormat.CBZ,
         default_color_mode=ColorMode.COLOR,
         default_image_format=ImageFormat.JPEG,
-        default_quality=88,
+        default_quality=85,
         default_direction=ReadingDirection.LTR,
         stretch_cover=False,
     ),
