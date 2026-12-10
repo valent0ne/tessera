@@ -139,6 +139,7 @@ uv run tessera convert -i "Batman #001 (2016).cbz" -p kindle-color
 
 ```bash
 uv run tessera convert -i "Saga Vol. 01.cbz" -p ipad
+uv run tessera convert -i "Saga Vol. 01.cbz" -p ipad --image-format webp   # compact WebP output
 uv run tessera convert -i "Manga Vol. 01.cbz" -p android-tablet -d rtl
 ```
 
