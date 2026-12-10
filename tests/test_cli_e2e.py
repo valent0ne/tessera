@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -1635,14 +1636,10 @@ def test_convert_color_contour_auto_fallback_prints_onnx_tip(
 def test_convert_ipad_cbz_prints_webp_tip_only_when_output_bloats(
     tmp_path: Path,
 ) -> None:
-    import zipfile
-
     # Create a tiny-byte WebP input CBZ that expands >25% when re-encoded to JPEG
     webp_cbz = tmp_path / "compact_webp.cbz"
     with zipfile.ZipFile(webp_cbz, "w", compression=zipfile.ZIP_STORED) as zf:
         img = Image.new("RGB", (1800, 2600), (120, 140, 160))
-        from io import BytesIO
-
         buf = BytesIO()
         img.save(buf, format="WEBP", lossless=False, quality=10)
         zf.writestr("page_001.webp", buf.getvalue())
@@ -1667,8 +1664,6 @@ def test_convert_ipad_cbz_prints_webp_tip_only_when_output_bloats(
     png_cbz = tmp_path / "large_png.cbz"
     with zipfile.ZipFile(png_cbz, "w", compression=zipfile.ZIP_STORED) as zf:
         img = Image.effect_noise((1200, 1800), 40).convert("RGB")
-        from io import BytesIO
-
         buf = BytesIO()
         img.save(buf, format="PNG")
         zf.writestr("page_001.png", buf.getvalue())
