@@ -33,10 +33,12 @@ from tessera.preprocessor import ColorPillowBackend, ImagePreprocessor
 
 
 def test_is_double_page_spread_rejects_banners_and_nearly_square() -> None:
+    assert is_double_page_spread(2600, 2000) is True   # 1.30
     assert is_double_page_spread(2000, 1400) is True   # 1.43
     assert is_double_page_spread(1600, 1000) is True   # 1.60
     assert is_double_page_spread(400, 200) is True     # 2.00
     assert is_double_page_spread(720, 177) is False    # 4.07 banner/credit
+    assert is_double_page_spread(2400, 2034) is False  # 1.18 near-square splash
     assert is_double_page_spread(1050, 1000) is False  # 1.05 slightly wide
     assert is_double_page_spread(992, 1373) is False   # 0.72 portrait
     assert is_double_page_spread(0, 100) is False
