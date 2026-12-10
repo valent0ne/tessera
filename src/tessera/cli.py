@@ -6,6 +6,7 @@ import dataclasses
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
@@ -53,6 +54,7 @@ models_app = typer.Typer(
 )
 app.add_typer(models_app, name="models")
 console = Console()
+_CBZ_JPEG_BLOAT_WARN_RATIO: float = 1.25
 
 _REQUIRED_TOOLS: frozenset[str] = frozenset()
 _TOOL_REQUIREMENTS: dict[str, str] = {
@@ -124,6 +126,28 @@ def _announce_detector(active: DetectorKind, chain: list[DetectorKind]) -> None:
         )
     else:
         console.print(f"[dim]Panel detector: {rich_escape(active.value)}[/dim]")
+
+
+def _make_detector_announcer(
+    color_mode: ColorMode,
+    requested: DetectorKind,
+) -> Callable[[DetectorKind, list[DetectorKind]], None]:
+    """Return a detector-resolution callback that also surfaces color-comic ONNX tips."""
+
+    def _announce(active: DetectorKind, chain: list[DetectorKind]) -> None:
+        _announce_detector(active, chain)
+        if (
+            requested == DetectorKind.AUTO
+            and active == DetectorKind.CONTOUR
+            and color_mode == ColorMode.COLOR
+        ):
+            console.print(
+                "[dim]Tip: For full-color comics, install neural detection for better "
+                "dark/thin-gutter accuracy: uv sync --extra onnx && "
+                "uv run tessera models fetch manga109-yolo-s[/dim]"
+            )
+
+    return _announce
 
 
 def _build_detector_config(
@@ -558,7 +582,9 @@ def convert(
                     console, is_batch=True, complete_prefix="Rendered preview(s)"
                 ) as reporter:
                     pipeline = ConversionPipeline(
-                        on_detector_resolved=_announce_detector,
+                        on_detector_resolved=_make_detector_announcer(
+                            config.color_mode, config.detector.kind
+                        ),
                         progress=reporter,
                     )
                     preview_dirs = pipeline.preview_batch(config)
@@ -578,7 +604,9 @@ def convert(
         try:
             with RichProgressReporter(console, is_batch=False) as reporter:
                 pipeline = ConversionPipeline(
-                    on_detector_resolved=_announce_detector,
+                    on_detector_resolved=_make_detector_announcer(
+                        config.color_mode, config.detector.kind
+                    ),
                     progress=reporter,
                 )
                 rendered = pipeline.preview_panels(
@@ -613,7 +641,9 @@ def convert(
                 console, is_batch=True, complete_prefix="Converted"
             ) as reporter:
                 pipeline = ConversionPipeline(
-                    on_detector_resolved=_announce_detector,
+                    on_detector_resolved=_make_detector_announcer(
+                        config.color_mode, config.detector.kind
+                    ),
                     progress=reporter,
                 )
                 outputs = pipeline.run_batch(config, author=author, series=series)
@@ -640,7 +670,9 @@ def convert(
     try:
         with RichProgressReporter(console, is_batch=False) as reporter:
             pipeline = ConversionPipeline(
-                on_detector_resolved=_announce_detector,
+                on_detector_resolved=_make_detector_announcer(
+                    config.color_mode, config.detector.kind
+                ),
                 progress=reporter,
             )
             out_kfx = pipeline.run_single(config, title=title, author=author, series=series)
@@ -657,6 +689,18 @@ def convert(
             f"[green]Converted ({rich_escape(config.output_format.value)}):[/green] "
             f"{rich_escape(str(out_kfx))}"
         )
+        if (
+            config.output_format == OutputFormat.CBZ
+            and config.image_format == ImageFormat.JPEG
+            and config.input_path.is_file()
+            and out_kfx.is_file()
+            and out_kfx.stat().st_size
+            > config.input_path.stat().st_size * _CBZ_JPEG_BLOAT_WARN_RATIO
+        ):
+            console.print(
+                "[dim]Tip: Output is larger than input (e.g. WebP source re-encoded as JPEG). "
+                "Pass --image-format webp to keep compact sizes.[/dim]"
+            )
 
 
 @app.command("preview-panels")
@@ -822,7 +866,11 @@ def preview_panels(
         )
         with RichProgressReporter(console, is_batch=False) as reporter:
             pipeline = ConversionPipeline(
-                on_detector_resolved=None if compare_kinds else _announce_detector,
+                on_detector_resolved=None
+                if compare_kinds
+                else _make_detector_announcer(
+                    device_profile.default_color_mode, detector_cfg.kind
+                ),
                 progress=reporter,
             )
             rendered = pipeline.preview_panels(

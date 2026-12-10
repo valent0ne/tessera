@@ -50,6 +50,7 @@ def test_device_profile_presets():
     ipad = DeviceProfile.from_name("ipad")
     assert (ipad.width, ipad.height) == (2048, 2732)
     assert ipad.default_format == OutputFormat.CBZ
+    assert ipad.default_quality == 85
     assert ipad.size_tier == DeviceSizeTier.LARGE
 
     iphone = DeviceProfile.from_name("iphone")
