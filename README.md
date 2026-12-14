@@ -1,5 +1,7 @@
 # tessera
 
+[![Version](https://img.shields.io/github/v/tag/valent0ne/tessera?label=version&sort=semver&style=flat)](https://github.com/valent0ne/tessera/tags) ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat&logo=python&logoColor=white) [![License](https://img.shields.io/github/license/valent0ne/tessera?style=flat)](LICENSE) ![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey?style=flat) [![Sponsor](https://img.shields.io/badge/Sponsor-valent0ne-EA4AAA?style=flat&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/valent0ne)
+
 Cross-platform headless CLI for converting `.cbz`, `.cbr`, and image folders into panel-aware, reading-direction-aware outputs for **Kindle E-Ink**, **Kindle Colorsoft / Kindle App**, **iPad & iPhone**, **Android tablets & phones**, and **Apple Books**.
 
 ## Why *Tessera*?
@@ -22,7 +24,8 @@ Pass a single `-p / --profile` flag to configure output format, color pipeline, 
 | `apple-books` | — | `epub` | Full Color sRGB | JPEG | `1920x2560` | `ltr` | Fixed-Layout EPUB 3 (`<= 5.6 MP` compliant) |
 | `custom` | `WIDTHxHEIGHT` | `kfx` | Full Color sRGB | JPEG | Custom | `ltr` | Custom target with `--custom-size` |
 
-Any preset axis can be overridden on the command line (e.g., `--profile ipad -d rtl` for manga on iPad, `--profile ipad --format cbz-panels` for panel crops on iPad, or `--profile android-tablet --image-format jpeg`).
+> [!TIP]
+> Any preset axis can be overridden on the command line (e.g., `--profile ipad -d rtl` for manga on iPad, `--profile ipad --format cbz-panels` for panel crops on iPad, or `--profile android-tablet --image-format jpeg`).
 
 ## Features
 
@@ -45,6 +48,9 @@ Any preset axis can be overridden on the command line (e.g., `--profile ipad -d 
 1. **Python 3.11+** and **[uv](https://docs.astral.sh/uv/)**
 2. **Calibre** + the **KFX Output** plugin *(required only for `kfx` output)*
 3. **UnRAR / `unar` / 7-Zip** *(optional, required only for `.cbr` archives)*
+
+> [!NOTE]
+> **Calibre + KFX Output** is only required for `.kfx` output. The `cbz`, `cbz-panels`, and `epub` formats work out of the box with no external system dependencies.
 
 ### Installing System Dependencies
 
@@ -181,6 +187,14 @@ uv run tessera benchmark --dataset local --pages-dir ./pages --truth ./truth.jso
 ## AI Assistance Notice
 
 Parts of `tessera`'s codebase, test suite, and documentation were developed with AI coding assistance and reviewed, tested, and verified by the maintainer.
+
+## Support
+
+`tessera` is free, open source, and built in my spare time. If it saves you time or improves your reading experience, a small donation helps support ongoing development:
+
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-Support-EA4AAA?logo=githubsponsors&logoColor=white&style=for-the-badge)](https://github.com/sponsors/valent0ne) [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/valent0ne) [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?logo=buy-me-a-coffee&logoColor=black&style=for-the-badge)](https://www.buymeacoffee.com/valent0ne)
+
+You can also help without donating: star the repo, report bugs, or share `tessera` with fellow readers.
 
 ## License
 
