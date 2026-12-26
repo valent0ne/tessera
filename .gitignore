@@ -92,3 +92,5 @@ utils/
 
 # Local CodeGraph index (do not commit — per-developer binary SQLite DB)
 .codegraph/
+docs/specs/
+docs/plans/
