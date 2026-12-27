@@ -1,4 +1,4 @@
-# tessera
+# 🧩 tessera
 
 [![Version](https://img.shields.io/github/v/tag/valent0ne/tessera?label=version&sort=semver&style=flat)](https://github.com/valent0ne/tessera/tags) ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat&logo=python&logoColor=white) [![License](https://img.shields.io/github/license/valent0ne/tessera?style=flat)](LICENSE) ![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey?style=flat) [![Sponsor](https://img.shields.io/badge/Sponsor-valent0ne-EA4AAA?style=flat&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/valent0ne)
 
